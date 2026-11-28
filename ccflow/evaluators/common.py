@@ -18,7 +18,7 @@ from ..callable import (
     WrapperModel,
 )
 from ..utils.reporting import FormatConfig, LoggingPolicy
-from ..utils.tokenize import compute_cache_token
+from ..utils.tokenize import _model_dump_digest, compute_cache_token
 from .reporting import ReportingEvaluator, _descriptor
 
 __all__ = [
@@ -321,16 +321,17 @@ def cache_key(flow_obj: ModelEvaluationContext | ContextBase | CallableModel, *,
 
     if isinstance(flow_obj, ModelEvaluationContext):
         flow_obj, fn, non_transparent = _flatten_cache_key_context(flow_obj)
+        memo = {}
         return compute_cache_token(
             data_values=[
-                {**flow_obj.model_dump(mode="python"), "fn": fn},
-                *(evaluator.model_dump(mode="python") for evaluator in non_transparent),
+                (_model_dump_digest(flow_obj, memo, exclude=frozenset({"fn"})), fn),
+                *(_model_dump_digest(evaluator, memo) for evaluator in non_transparent),
             ],
             behavior_classes=[type(flow_obj.model), *(type(evaluator) for evaluator in non_transparent)],
         ).encode("utf-8")
     elif isinstance(flow_obj, (ContextBase, CallableModel)):
         return compute_cache_token(
-            data_values=[flow_obj.model_dump(mode="python")],
+            data_values=[_model_dump_digest(flow_obj, {})],
             behavior_classes=[type(flow_obj)],
         ).encode("utf-8")
     else:
