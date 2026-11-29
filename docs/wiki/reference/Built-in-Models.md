@@ -78,7 +78,7 @@ Evaluators control *how* a `CallableModel` runs. Set one through `FlowOptions` (
 
 `MemoryCacheEvaluator` uses `ccflow.evaluators.cache_key()`, which delegates to `ccflow.utils.compute_cache_token()`. A key combines a **data token** (for the serialized model/context payload) and a **behavior token** (for each callable/evaluator class that can affect the result).
 
-- For a direct `CallableModel` call, the key depends on `model.model_dump(mode="python")` and `compute_behavior_token(type(model))`.
+- For a direct `CallableModel` call, the key depends on the model's python-mode serialization (from pydantic's compiled serializer, so a `model_dump()` override is not used) and `compute_behavior_token(type(model))`. On pydantic>=2.13, each nested ccflow model is serialized once per key and represented by its digest, however many fields refer to it.
 - For a `ModelEvaluationContext`, the structural key depends on the context payload plus the function name (`__call__` vs `__deps__`), the behavior token of the model class, and the data/behavior tokens of any **non-transparent** evaluators in the chain.
 
 Transparent evaluators (those whose `is_transparent` returns `True`) are skipped, so wrapping a model in logging or timing does not change its cache identity.

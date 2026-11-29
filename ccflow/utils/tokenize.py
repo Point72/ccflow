@@ -24,13 +24,11 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from functools import partial, singledispatch
 from pathlib import PurePath
-from types import CodeType, MappingProxyType, MethodType, MethodWrapperType, ModuleType, UnionType
-from typing import Annotated, Any, Union, get_args, get_origin
+from types import CodeType, MappingProxyType, MethodType, MethodWrapperType, ModuleType
+from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel as _PydanticBaseModel, InstanceOf, SerializeAsAny
-
-from ..base import _USE_RUNTIME_POLYMORPHIC_SERIALIZATION, BaseModel as _CcflowBaseModel
+from pydantic import BaseModel as _PydanticBaseModel
 
 __all__ = (
     "compute_behavior_token",
@@ -54,16 +52,9 @@ def _sha256_hexdigest(*parts: bytes | str) -> str:
 # ContextVar (rather than threading.local) so the visited set auto-isolates across asyncio tasks.
 _visited: contextvars.ContextVar[set | None] = contextvars.ContextVar("_ccflow_normalize_visited", default=None)
 
-# ``id(model) -> (model, token)`` for the pydantic models already normalized in the current top-level computation, so
-# a model referenced many times (e.g. one registry node shared by several others) is hashed once. Each entry holds its
-# model so the id cannot be reused by another object (e.g. a temporary model built by a handler) before the
-# computation ends. ``compute_data_token()`` sets a fresh dict and resets it with its ContextVar token, so a nested
-# call inside a handler gets its own memo and leaves the outer one intact.
+# ``id(model) -> (model, token)`` for the models normalized in the current ``compute_data_token()`` call. Holding the
+# model keeps its id from being reused by another object before the call ends.
 _model_digests: contextvars.ContextVar[dict | None] = contextvars.ContextVar("_ccflow_model_digests", default=None)
-
-# Number of cycle markers returned so far. A model whose normalization returned one depends on where the traversal
-# entered the cycle, so its digest is not memoized.
-_cycle_markers: contextvars.ContextVar[int] = contextvars.ContextVar("_ccflow_cycle_markers", default=0)
 
 # Tracks functions currently being hashed to detect circular closure references.
 _hashing_functions: contextvars.ContextVar[set | None] = contextvars.ContextVar("_ccflow_hashing_functions", default=None)
@@ -77,7 +68,6 @@ def _with_cycle_check(obj: Any, build: Callable[[], Any]) -> Any:
         visited = set()
         token = _visited.set(visited)
     elif id(obj) in visited:
-        _cycle_markers.set(_cycle_markers.get() + 1)
         return ("__cycle__", type(obj).__name__)
     visited.add(id(obj))
     try:
@@ -347,9 +337,7 @@ def _normalize_type(obj):
 def _normalize_pydantic_basemodel(obj):
     """Hash a pydantic model by its non-excluded fields (and any ``extra='allow'`` extras).
 
-    Returns ``("pydantic", type_path, digest)``, where ``digest`` is the SHA-256 of the model's canonical form, so a
-    nested model adds a fixed-size entry to its parent's token. Within one ``tokenize()`` or ``compute_data_token()``
-    call, each model object is normalized once.
+    The model is represented by a digest of its canonical form, computed once per ``compute_data_token()`` call.
     """
     digests = _model_digests.get()
     if digests is not None and id(obj) in digests:
@@ -365,12 +353,11 @@ def _normalize_pydantic_basemodel(obj):
         extras_canonical = tuple(sorted(((k, normalize_token(v)) for k, v in extras.items()), key=repr))
         return ("pydantic", type_path, fields, extras_canonical)
 
-    markers = _cycle_markers.get()
     canonical = _with_cycle_check(obj, build)
     if canonical[0] == "__cycle__":
         return canonical
     token = ("pydantic", canonical[1], _sha256_hexdigest(repr(canonical)))
-    if digests is not None and _cycle_markers.get() == markers:
+    if digests is not None:
         digests[id(obj)] = (obj, token)
     return token
 
@@ -443,83 +430,6 @@ def compute_cache_token(*, data_values: Iterable[Any] = (), behavior_classes: It
         if behavior is not None:
             tokens.append(behavior)
     return compute_data_token(tuple(tokens))
-
-
-def _holds_only_ccflow_models(value: Any) -> bool:
-    """Return whether ``value`` is a ccflow model, or a list, tuple or str-keyed dict of such values and ``None`` that
-    holds at least one model."""
-    if isinstance(value, _CcflowBaseModel):
-        return True
-    if type(value) is dict and all(type(key) is str for key in value):
-        value = list(value.values())
-    elif type(value) not in (list, tuple):
-        return False
-    return any(item is not None for item in value) and all(item is None or _holds_only_ccflow_models(item) for item in value)
-
-
-def _is_plain_annotation(annotation: Any) -> bool:
-    """Return whether ``annotation`` is built only from model classes, ``Any``, ``None``, ``str``, lists, tuples, dicts
-    and unions, with no ``Annotated`` metadata other than ``SerializeAsAny`` and ``InstanceOf`` (which only changes
-    validation)."""
-    if annotation in (Any, Ellipsis, type(None), str):
-        return True
-    origin, args = get_origin(annotation), get_args(annotation)
-    if origin is None:
-        return isinstance(annotation, type) and issubclass(annotation, _PydanticBaseModel)
-    if origin is Annotated:
-        return all(isinstance(m, (SerializeAsAny, InstanceOf)) for m in args[1:]) and _is_plain_annotation(args[0])
-    return origin in (list, tuple, dict, Union, UnionType) and all(_is_plain_annotation(arg) for arg in args)
-
-
-def _digest_tree(value: Any, memo: dict) -> Any:
-    if isinstance(value, _PydanticBaseModel):
-        return _model_dump_digest(value, memo)
-    if type(value) is dict:
-        return {key: _digest_tree(item, memo) for key, item in value.items()}
-    if type(value) in (list, tuple):
-        return type(value)(_digest_tree(item, memo) for item in value)
-    return value
-
-
-def _model_dump_digest(model: _PydanticBaseModel, memo: dict, exclude: frozenset[str] = frozenset()) -> str:
-    """Return a digest of ``model.model_dump(mode="python")`` that dumps each nested ccflow model once.
-
-    A field that holds only ccflow models, with a plain annotation and no serializer or exclusion of its own, is
-    left out of the dump and replaced by its models' digests. On pydantic>=2.13 a ccflow model serializes as its
-    runtime type, so its own dump is the one its parent would contain. Other fields are dumped as usual.
-
-    ``memo`` maps ``id(model)`` to ``(model, digest)`` for one key; it holds each model so its id cannot be reused,
-    and maps a model still in progress to ``(model, None)``, so a cycle raises as ``model_dump()`` does. ``exclude``
-    names top-level fields to leave out.
-    """
-    entry = memo.get(id(model))
-    if entry is not None:
-        if entry[1] is None:
-            raise ValueError(f"Circular reference detected for {type(model).__qualname__}")
-        return entry[1]
-    memo[id(model)] = (model, None)
-    cls = type(model)
-    split = set()
-    # Before pydantic 2.13 a field can serialize a ccflow model by its declared type, so it stays in the dump.
-    if _USE_RUNTIME_POLYMORPHIC_SERIALIZATION and isinstance(model, _CcflowBaseModel) and not cls.__pydantic_decorators__.model_serializers:
-        serialized = {name for d in cls.__pydantic_decorators__.field_serializers.values() for name in d.info.fields}
-        split = {
-            name
-            for name, info in cls.model_fields.items()
-            if name not in exclude
-            and name not in serialized
-            and "*" not in serialized
-            and not info.exclude
-            and getattr(info, "exclude_if", None) is None  # pydantic>=2.11
-            and all(isinstance(m, (SerializeAsAny, InstanceOf)) for m in info.metadata)
-            and _is_plain_annotation(info.annotation)
-            and _holds_only_ccflow_models(getattr(model, name, None))
-        }
-    # The compiled serializer, as a parent's dump would use for this model, rather than any model_dump() override.
-    residual = cls.__pydantic_serializer__.to_python(model, mode="python", exclude=(split | exclude) or None)
-    digest = compute_data_token((residual, {name: _digest_tree(getattr(model, name), memo) for name in sorted(split)}))
-    memo[id(model)] = (model, digest)
-    return digest
 
 
 # Methods that are never behavior-relevant (pydantic/python internals)

@@ -1,9 +1,9 @@
 import logging
 from collections.abc import Callable
 from types import MappingProxyType
-from typing import Any
+from typing import Annotated, Any, get_args, get_origin
 
-from pydantic import Field, PrivateAttr
+from pydantic import BaseModel as PydanticBaseModel, Field, InstanceOf, PrivateAttr, SerializeAsAny, SkipValidation
 from typing_extensions import override
 
 from ..base import BaseModel, make_lazy_result
@@ -18,7 +18,7 @@ from ..callable import (
     WrapperModel,
 )
 from ..utils.reporting import FormatConfig, LoggingPolicy
-from ..utils.tokenize import _model_dump_digest, compute_cache_token
+from ..utils.tokenize import compute_cache_token, compute_data_token
 from .reporting import ReportingEvaluator, _descriptor
 
 __all__ = [
@@ -294,6 +294,71 @@ def _effective_evaluation_key(
     ).encode("utf-8")
 
 
+# Set on pydantic>=2.13, where a nested ccflow model serializes as its runtime type.
+_POLYMORPHIC_SERIALIZATION = BaseModel.model_config.get("polymorphic_serialization", False)
+
+# ``InstanceOf`` and ``SkipValidation`` only affect validation.
+_PLAIN_MARKERS = (SerializeAsAny, InstanceOf, SkipValidation)
+
+
+def _has_serializer(annotation: Any, metadata: tuple = ()) -> bool:
+    """Return whether ``metadata``, or ``Annotated`` metadata at any depth of ``annotation``, is not a plain marker."""
+    if get_origin(annotation) is Annotated:
+        annotation, *more = get_args(annotation)
+        metadata = (*metadata, *more)
+    return any(not isinstance(m, _PLAIN_MARKERS) for m in metadata) or any(_has_serializer(arg) for arg in get_args(annotation))
+
+
+def _digest_tree(value: Any, memo: dict) -> Any:
+    """Return ``value`` with each ccflow model replaced by its digest, or ``None`` unless it holds only ccflow models.
+
+    ``value`` qualifies if it is a ccflow model, or nested lists, tuples and str-keyed dicts of them and ``None`` that
+    hold at least one model.
+    """
+    if isinstance(value, BaseModel):
+        return _dump_digest(value, memo)
+    if type(value) is dict and all(type(key) is str for key in value):
+        items = list(value.values())
+    elif type(value) in (list, tuple):
+        items = list(value)
+    else:
+        return None
+    digests = [None if item is None else _digest_tree(item, memo) for item in items]
+    if all(d is None for d in digests) or any(d is None and item is not None for d, item in zip(digests, items)):
+        return None
+    return dict(zip(value, digests)) if type(value) is dict else type(value)(digests)
+
+
+def _dump_digest(model: PydanticBaseModel, memo: dict) -> str:
+    """Return a digest of ``model``'s python-mode dump in which each nested ccflow model is dumped once per ``memo``."""
+    # memo: id(model) -> (model, digest). Holding the model keeps its id from being reused by another object.
+    entry = memo.get(id(model))
+    if entry is not None:
+        return entry[1]
+    cls = type(model)
+    split = {}
+    # A field holding only nested ccflow models, with no serialization or exclusion of its own, dumps as those models'
+    # own dumps, so it can be replaced by their digests.
+    if _POLYMORPHIC_SERIALIZATION and isinstance(model, BaseModel) and not cls.__pydantic_decorators__.model_serializers:
+        serialized = {name for d in cls.__pydantic_decorators__.field_serializers.values() for name in d.info.fields}
+        for name, info in cls.model_fields.items():
+            value = getattr(model, name, None)
+            exclude_if = getattr(info, "exclude_if", None)  # pydantic>=2.11
+            if (
+                name not in serialized
+                and not info.exclude
+                and (exclude_if is None or not exclude_if(value))
+                and not _has_serializer(info.annotation, tuple(info.metadata))
+                and (tree := _digest_tree(value, memo)) is not None
+            ):
+                split[name] = tree
+    # The compiled serializer, as a parent's dump would use, rather than any model_dump() override.
+    residual = cls.__pydantic_serializer__.to_python(model, mode="python", exclude=set(split) or None)
+    digest = compute_data_token((residual, split))
+    memo[id(model)] = (model, digest)
+    return digest
+
+
 def cache_key(flow_obj: ModelEvaluationContext | ContextBase | CallableModel, *, effective: bool = False) -> bytes:
     """Returns a key suitable for caching and dependency graph deduplication.
 
@@ -324,14 +389,14 @@ def cache_key(flow_obj: ModelEvaluationContext | ContextBase | CallableModel, *,
         memo = {}
         return compute_cache_token(
             data_values=[
-                (_model_dump_digest(flow_obj, memo, exclude=frozenset({"fn"})), fn),
-                *(_model_dump_digest(evaluator, memo) for evaluator in non_transparent),
+                _dump_digest(flow_obj.model_copy(update={"fn": fn}), memo),
+                *(_dump_digest(evaluator, memo) for evaluator in non_transparent),
             ],
             behavior_classes=[type(flow_obj.model), *(type(evaluator) for evaluator in non_transparent)],
         ).encode("utf-8")
     elif isinstance(flow_obj, (ContextBase, CallableModel)):
         return compute_cache_token(
-            data_values=[_model_dump_digest(flow_obj, {})],
+            data_values=[_dump_digest(flow_obj, {})],
             behavior_classes=[type(flow_obj)],
         ).encode("utf-8")
     else:
