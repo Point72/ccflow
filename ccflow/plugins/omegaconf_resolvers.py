@@ -93,15 +93,33 @@ def dict_from_tuples_resolver(tuples: list[list]) -> dict:
     return result
 
 
+_ABSENT = object()
+
+
+def _select_for_ref(key: str, root: DictConfig):
+    """Return the value at the absolute config key `key`, raising if its parent is absent or a value is mandatory."""
+    if key.startswith("."):
+        raise ValueError(f"'{key}' is a relative config key; refer to it by its absolute key")
+    parent = key.rpartition(".")[0]
+    if parent and OmegaConf.select(root, parent, default=_ABSENT, throw_on_missing=True) is _ABSENT:
+        raise KeyError(f"'{key}' refers to '{parent}', which the config does not contain")
+    return OmegaConf.select(root, key, throw_on_missing=True)
+
+
 def ref_resolver(key: str, *, _root_: DictConfig) -> str | None:
     """Return the registry path of `key` (dots become slashes), or None when the config holds no value at `key`."""
-    return None if OmegaConf.select(_root_, key) is None else "/" + key.replace(".", "/")
+    return None if _select_for_ref(key, _root_) is None else "/" + key.replace(".", "/")
 
 
 def refs_resolver(key: str, *, _root_: DictConfig) -> dict[str, str]:
     """Return the registry path of each non-null entry of the mapping at `key`, by entry name."""
+    mapping = _select_for_ref(key, _root_)
+    if mapping is None:
+        return {}
+    if not isinstance(mapping, DictConfig):
+        raise TypeError(f"'{key}' holds a {type(mapping).__name__}, not a mapping")
     path = "/" + key.replace(".", "/")
-    return {name: f"{path}/{name}" for name, value in (OmegaConf.select(_root_, key) or {}).items() if value is not None}
+    return {str(name): f"{path}/{name}" for name, value in mapping.items() if value is not None}
 
 
 def read_text_resolver(path: str, resource: str | None = None) -> str:
@@ -157,13 +175,13 @@ register_omegaconf_resolver("is_missing", lambda a, *, _parent_: a not in _paren
 register_omegaconf_resolver("cmd", lambda cmd: check_output([cmd], shell=True).decode("utf-8").rstrip("\n"))
 
 # Refer to the registered model at a config key, or null when the key is null or absent
-register_omegaconf_resolver("ref", ref_resolver)
+register_omegaconf_resolver("cc.ref", ref_resolver)
 
 # Refer to each registered model in a mapping by name, leaving out null entries
-register_omegaconf_resolver("refs", refs_resolver)
+register_omegaconf_resolver("cc.refs", refs_resolver)
 
 # Read the text of a file, or of a resource inside an installed package
-register_omegaconf_resolver("read_text", read_text_resolver)
+register_omegaconf_resolver("cc.read_text", read_text_resolver)
 
 # Register a resolver to format a date/datetime object or config into a formatted string
 register_omegaconf_resolver("strftime", date_resolver)

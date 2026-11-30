@@ -38,13 +38,13 @@ Models expose their placement in the registry:
 
 ### Configuration resolvers
 
-Importing `ccflow.plugins` registers OmegaConf resolvers for use in configs, each under its own name and with a `cc.` prefix. Among them:
+Importing `ccflow.plugins` registers OmegaConf resolvers for use in configs. Most are registered under their own name and with a `cc.` prefix; `ref`, `refs` and `read_text` are registered only with the prefix. Among them:
 
-- `${cc.ref:KEY}` — the registry path of the config node at `KEY` (`/KEY`, with dots as slashes), or null when that node is null or absent. Use it to refer to a registered model by name, sharing the instance as `/KEY` does, while letting a config switch an optional model off by setting it to null. `${KEY}` would instead copy the model's configuration.
-- `${cc.refs:KEY}` — a mapping from each name in the mapping at `KEY` to its registry path (`/KEY/name`), leaving out null entries. Use it for a field holding the models that a config group selected.
-- `${cc.read_text:PATH}` or `${cc.read_text:PACKAGE,RESOURCE}` — the text of a file, or of a resource inside an installed package. Use it to keep long text, such as a prompt, in its own file while making it part of the configuration. Any `${...}` in the text is treated as an interpolation when the config is loaded.
+- `${cc.ref:KEY}` — the registry path of the config node at `KEY` (`/KEY`, with dots as slashes), or null when that node is null or absent. It raises if `KEY` is relative, if its parent is absent (as with a typo), or if a value on the way is mandatory (`???`). Use it to refer to a registered model by name, sharing the instance as `/KEY` does, while letting a config switch an optional model off by setting it to null. `${KEY}` would instead copy the model's configuration.
+- `${cc.refs:KEY}` — a mapping from each name in the mapping at `KEY` to its registry path (`/KEY/name`), leaving out null entries, or an empty mapping when `KEY` is null or absent. It raises in the same cases as `ref`, and if the value at `KEY` is not a mapping. Use it for a field holding the models that a config group selected.
+- `${cc.read_text:PATH}` or `${cc.read_text:PACKAGE,RESOURCE}` — the text of a file, or of a resource inside an installed package. A relative `PATH` is resolved from the current working directory, not from the config file. Quote a `PATH` that contains a comma (`${cc.read_text:'a,b.md'}`), or it is read as `PACKAGE,RESOURCE`. Use it to keep long text, such as a prompt, in its own file while making it part of the configuration. Any `${...}` in the text is treated as an interpolation when the config is loaded.
 
-`ref` and `refs` build registry paths from config keys, so they assume the whole config is loaded into the registry (no `config_key`).
+`ref` and `refs` build registry paths from config keys, so they assume the whole config is loaded into the registry (no `config_key`). `KEY` is a dotted path of mapping keys; list indexes are not supported.
 
 ## `ContextBase`
 
