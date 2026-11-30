@@ -47,6 +47,14 @@ with FlowOptionsOverride(options={"cacheable": True, "evaluator": evaluator}):
 
 To keep a model out of the cache even when caching is on globally, mark it `volatile=True` in its `@Flow.call`.
 
+The cache keeps every result for the life of the evaluator. If results are large, such as dataframes read by a few downstream models, set `maxsize` to keep only that many results; once full, the least recently used result is evicted:
+
+```python
+bounded_evaluator = MemoryCacheEvaluator(maxsize=8)
+```
+
+Models that should share a bounded cache must use the same evaluator instance.
+
 ## Understand cache invalidation
 
 A model's fields are part of its cache key, so changing them invalidates the cache automatically:

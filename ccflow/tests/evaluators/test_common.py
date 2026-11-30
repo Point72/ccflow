@@ -4,6 +4,7 @@ from unittest import TestCase
 
 import pandas as pd
 import pyarrow as pa
+from pydantic import ValidationError
 
 from ccflow import (
     CallableModel,
@@ -568,6 +569,55 @@ class TestMemoryCacheEvaluator(TestCase):
             m1(ctx)
         # FallbackEvaluator is not transparent, so cache key should differ
         self.assertEqual(len(cache.cache), 2)
+
+    def test_maxsize_evicts_least_recently_used(self):
+        NodeModel._calls.clear()
+        model = NodeModel(meta={"name": "n"})
+        evaluator = MemoryCacheEvaluator(maxsize=2)
+        with FlowOptionsOverride(options={"evaluator": evaluator, "cacheable": True}):
+            for day in (1, 2, 1, 3, 1, 2):
+                model(DateContext(date=date(2022, 1, day)))
+                self.assertLessEqual(len(evaluator.cache), 2)
+        self.assertEqual([d.day for _, d in NodeModel._calls], [1, 2, 3, 2])
+
+    def test_maxsize_evicts_ids(self):
+        evaluator = MemoryCacheEvaluator(maxsize=2)
+        with FlowOptionsOverride(options={"evaluator": evaluator, "cacheable": True}):
+            for day in (1, 2, 3):
+                MyDateCallable(offset=1)(DateContext(date=date(2022, 1, day)))
+            with self.assertRaises(ValueError):
+                MyRaisingCallable(offset=1)(DateContext(date=date(2022, 1, 4)))
+        self.assertEqual(len(evaluator.cache), 2)
+        self.assertEqual(evaluator.ids.keys(), evaluator.cache.keys())
+
+    def test_maxsize_none_is_unbounded(self):
+        evaluator = MemoryCacheEvaluator()
+        self.assertIsNone(evaluator.maxsize)
+        with FlowOptionsOverride(options={"evaluator": evaluator, "cacheable": True}):
+            for day in range(1, 21):
+                MyDateCallable(offset=1)(DateContext(date=date(2022, 1, day)))
+        self.assertEqual(len(evaluator.cache), 20)
+        self.assertEqual(len(evaluator.ids), 20)
+
+    def test_maxsize_must_be_positive(self):
+        for maxsize in (0, -1):
+            with self.assertRaises(ValidationError):
+                MemoryCacheEvaluator(maxsize=maxsize)
+
+    def test_maxsize_shared_between_models(self):
+        NodeModel._calls.clear()
+        evaluator = MemoryCacheEvaluator(maxsize=2)
+        options = {"evaluator": evaluator, "cacheable": True}
+        a = NodeModel(meta={"name": "a", "options": options})
+        b = NodeModel(meta={"name": "b", "options": options})
+        context = DateContext(date=date(2022, 1, 1))
+        for model in (a, b, a, b):
+            model(context)
+        self.assertEqual(len(evaluator.cache), 2)
+        b2 = NodeModel(meta={"name": "b2", "options": options})
+        for model in (b2, b, a):
+            model(context)
+        self.assertEqual([name for name, _ in NodeModel._calls], ["a", "b", "b2", "a"])
 
 
 class TestGraphDeps(TestCase):
