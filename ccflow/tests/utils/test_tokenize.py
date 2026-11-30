@@ -907,16 +907,20 @@ class TestCacheKeyNestedModels:
         wrapped = TransparentModelEvaluationContext(model=LoggingEvaluator(), context=inner, fn="__deps__")
         assert cache_key(wrapped) == cache_key(ModelEvaluationContext(model=model, context=NullContext(), fn="__deps__"))
 
-    @pytest.mark.parametrize("shape", ["field_serializer", "annotated", "annotated_items"])
+    @pytest.mark.parametrize(
+        "shape", ["field_serializer", "wildcard_field_serializer", "annotated", "annotated_items", "type_alias", "type_alias_items", "typed_dict"]
+    )
     def test_a_field_with_a_serializer_stays_in_the_dump(self, shape):
         from typing import Annotated, List  # noqa: UP035
 
         from pydantic import PlainSerializer, field_serializer
+        from typing_extensions import TypeAliasType, TypedDict
 
         class Child(_CcflowModel):
             secret: int = Field(exclude=True)
 
         by_secret = PlainSerializer(lambda child: child.secret)
+        ChildBySecret = TypeAliasType("ChildBySecret", Annotated[Child, by_secret])
 
         class ByFieldSerializer(ContextBase):
             child: Child
@@ -925,6 +929,13 @@ class TestCacheKeyNestedModels:
             def _expose(self, child):
                 return child.secret
 
+        class ByWildcardFieldSerializer(ContextBase):
+            child: Child
+
+            @field_serializer("*")
+            def _expose(self, value):
+                return value.secret if isinstance(value, Child) else value
+
         class ByAnnotated(ContextBase):
             child: Annotated[Child, by_secret]
 
@@ -932,10 +943,30 @@ class TestCacheKeyNestedModels:
             # typing.List: before pydantic 2.13, ccflow wraps a builtin ``list[...]`` annotation in SerializeAsAny.
             child: List[Annotated[Child, by_secret]]  # noqa: UP006
 
-        parent = {"field_serializer": ByFieldSerializer, "annotated": ByAnnotated, "annotated_items": ByAnnotatedItems}[shape]
+        class ByTypeAlias(ContextBase):
+            child: ChildBySecret
+
+        class ByTypeAliasItems(ContextBase):
+            child: List[ChildBySecret]  # noqa: UP006
+
+        class Members(TypedDict):
+            child: Annotated[Child, by_secret]
+
+        class ByTypedDict(ContextBase):
+            child: Members
+
+        parent, wrap = {
+            "field_serializer": (ByFieldSerializer, lambda child: child),
+            "wildcard_field_serializer": (ByWildcardFieldSerializer, lambda child: child),
+            "annotated": (ByAnnotated, lambda child: child),
+            "annotated_items": (ByAnnotatedItems, lambda child: [child]),
+            "type_alias": (ByTypeAlias, lambda child: child),
+            "type_alias_items": (ByTypeAliasItems, lambda child: [child]),
+            "typed_dict": (ByTypedDict, lambda child: {"child": child}),
+        }[shape]
 
         def make(secret):
-            return parent(child=[Child(secret=secret)] if shape == "annotated_items" else Child(secret=secret))
+            return parent(child=wrap(Child(secret=secret)))
 
         assert cache_key(make(1)) != cache_key(make(2))
 

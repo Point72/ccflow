@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable
-from types import MappingProxyType
-from typing import Annotated, Any, get_args, get_origin
+from types import MappingProxyType, UnionType
+from typing import Annotated, Any, Union, get_args, get_origin
 
 from pydantic import BaseModel as PydanticBaseModel, Field, InstanceOf, PrivateAttr, SerializeAsAny, SkipValidation
 from typing_extensions import override
@@ -301,12 +301,22 @@ _POLYMORPHIC_SERIALIZATION = BaseModel.model_config.get("polymorphic_serializati
 _PLAIN_MARKERS = (SerializeAsAny, InstanceOf, SkipValidation)
 
 
-def _has_serializer(annotation: Any, metadata: tuple = ()) -> bool:
-    """Return whether ``metadata``, or ``Annotated`` metadata at any depth of ``annotation``, is not a plain marker."""
-    if get_origin(annotation) is Annotated:
-        annotation, *more = get_args(annotation)
-        metadata = (*metadata, *more)
-    return any(not isinstance(m, _PLAIN_MARKERS) for m in metadata) or any(_has_serializer(arg) for arg in get_args(annotation))
+def _is_plain(annotation: Any) -> bool:
+    """Return whether a field annotated ``annotation`` serializes a nested ccflow model as the model's own dump.
+
+    Only ccflow model classes, ``Any``, ``None`` and builtin scalars qualify, combined by lists, tuples, dicts and unions,
+    with no ``Annotated`` metadata other than plain markers. Anything else, such as a type alias or a ``TypedDict``, may
+    carry a serializer, so it does not qualify.
+    """
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        inner, *metadata = get_args(annotation)
+        return all(isinstance(m, _PLAIN_MARKERS) for m in metadata) and _is_plain(inner)
+    if origin is not None:
+        return origin in (list, tuple, dict, Union, UnionType) and all(_is_plain(arg) for arg in get_args(annotation))
+    if annotation in (Any, Ellipsis, type(None), str, int, float, bool):
+        return True
+    return isinstance(annotation, type) and issubclass(annotation, BaseModel)
 
 
 def _digest_tree(value: Any, memo: dict) -> Any:
@@ -345,10 +355,12 @@ def _dump_digest(model: PydanticBaseModel, memo: dict) -> str:
             value = getattr(model, name, None)
             exclude_if = getattr(info, "exclude_if", None)  # pydantic>=2.11
             if (
-                name not in serialized
+                "*" not in serialized
+                and name not in serialized
                 and not info.exclude
                 and (exclude_if is None or not exclude_if(value))
-                and not _has_serializer(info.annotation, tuple(info.metadata))
+                and all(isinstance(m, _PLAIN_MARKERS) for m in info.metadata)
+                and _is_plain(info.annotation)
                 and (tree := _digest_tree(value, memo)) is not None
             ):
                 split[name] = tree
