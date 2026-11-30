@@ -6,7 +6,19 @@ from unittest.mock import patch
 
 from omegaconf import OmegaConf
 
+import ccflow
+from ccflow import BaseModel, ModelRegistry
 from ccflow.plugins.omegaconf_resolvers import register_omegaconf_resolver
+
+
+class Leaf(BaseModel):
+    x: int = 0
+
+
+class Node(BaseModel):
+    one: Leaf | None = None
+    off: Leaf | None = None
+    many: dict[str, Leaf] | None = None
 
 
 def test_today_resolver():
@@ -98,6 +110,47 @@ def test_is_missing():
 def test_cmd_resolver():
     conf = OmegaConf.create({"out": "${cmd:echo foo}"})
     assert conf["out"] == "foo"
+
+
+def test_ref():
+    conf = OmegaConf.create({"a": {"b": 1}, "c": None, "out": "${ref:a}", "nested": "${cc.ref:a.b}", "null": "${ref:c}", "absent": "${ref:d}"})
+    assert conf["out"] == "/a"
+    assert conf["nested"] == "/a/b"
+    assert conf["null"] is None
+    assert conf["absent"] is None
+
+
+def test_refs():
+    conf = OmegaConf.create({"a": {"b": {"x": 1, "y": None, "z": 2}}, "out": "${cc.refs:a.b}", "absent": "${refs:c}"})
+    assert conf["out"] == {"x": "/a/b/x", "z": "/a/b/z"}
+    assert conf["absent"] == {}
+
+
+def test_read_text(tmp_path):
+    (tmp_path / "prompt.md").write_text("# Prompt\n")
+    conf = OmegaConf.create({"out": f"${{read_text:{tmp_path / 'prompt.md'}}}"})
+    assert conf["out"] == "# Prompt\n"
+
+    resource = "config/function/scale.yaml"
+    conf = OmegaConf.create({"out": f"${{cc.read_text:ccflow.examples.calculator,{resource}}}"})
+    assert conf["out"] == (Path(ccflow.__file__).parent / "examples" / "calculator" / resource).read_text()
+
+
+def test_ref_and_refs_share_registered_models():
+    leaf = {"_target_": f"{__name__}.Leaf"}
+    conf = OmegaConf.create(
+        {
+            "leaves": {"a": {**leaf, "x": 1}, "b": {**leaf, "x": 2}, "c": None},
+            "nothing": None,
+            "node": {"_target_": f"{__name__}.Node", "one": "${cc.ref:leaves.a}", "off": "${cc.ref:nothing}", "many": "${cc.refs:leaves}"},
+        }
+    )
+    registry = ModelRegistry(name="test").load_config(conf)
+    node = registry["node"]
+    assert node.one is registry["leaves/a"]
+    assert node.off is None
+    assert list(node.many) == ["a", "b"]
+    assert all(model is registry[f"leaves/{name}"] for name, model in node.many.items())
 
 
 def test_date():

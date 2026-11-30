@@ -1,6 +1,7 @@
 import re
 import sys
 from datetime import date, datetime, time
+from importlib.resources import files
 from pathlib import Path
 from socket import gethostname
 from subprocess import check_output
@@ -92,6 +93,22 @@ def dict_from_tuples_resolver(tuples: list[list]) -> dict:
     return result
 
 
+def ref_resolver(key: str, *, _root_: DictConfig) -> str | None:
+    """Return the registry path of `key` (dots become slashes), or None when the config holds no value at `key`."""
+    return None if OmegaConf.select(_root_, key) is None else "/" + key.replace(".", "/")
+
+
+def refs_resolver(key: str, *, _root_: DictConfig) -> dict[str, str]:
+    """Return the registry path of each non-null entry of the mapping at `key`, by entry name."""
+    path = "/" + key.replace(".", "/")
+    return {name: f"{path}/{name}" for name, value in (OmegaConf.select(_root_, key) or {}).items() if value is not None}
+
+
+def read_text_resolver(path: str, resource: str | None = None) -> str:
+    """Return the text of the file at `path`, or of `resource` inside the installed package `path`."""
+    return (files(path) / resource if resource else Path(path)).read_text(encoding="utf-8")
+
+
 # Register a resolver to return the current date in a specified timezone. If none, uses local time
 register_omegaconf_resolver("today_at_tz", today_resolver)
 
@@ -138,6 +155,15 @@ register_omegaconf_resolver("is_missing", lambda a, *, _parent_: a not in _paren
 
 # Register a resolver to run a command and return the value
 register_omegaconf_resolver("cmd", lambda cmd: check_output([cmd], shell=True).decode("utf-8").rstrip("\n"))
+
+# Refer to the registered model at a config key, or null when the key is null or absent
+register_omegaconf_resolver("ref", ref_resolver)
+
+# Refer to each registered model in a mapping by name, leaving out null entries
+register_omegaconf_resolver("refs", refs_resolver)
+
+# Read the text of a file, or of a resource inside an installed package
+register_omegaconf_resolver("read_text", read_text_resolver)
 
 # Register a resolver to format a date/datetime object or config into a formatted string
 register_omegaconf_resolver("strftime", date_resolver)
