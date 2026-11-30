@@ -14,8 +14,9 @@ from uuid import UUID
 import numpy as np
 import pandas as pd
 import pytest
-from pydantic import BaseModel as _PlainPydantic
+from pydantic import BaseModel as _PlainPydantic, Field
 
+from ccflow.base import BaseModel as _CcflowModel
 from ccflow.callable import CallableModel, ContextBase, EvaluatorBase, ModelEvaluationContext
 from ccflow.context import NullContext
 from ccflow.evaluators.common import cache_key
@@ -759,6 +760,215 @@ class TestNormalizeTokenFunctionsAndTypes:
         # Same data → same canonical form
         assert normalize_token(PlainPydantic(x=5)) == normalize_token(PlainPydantic(x=5))
         assert normalize_token(PlainPydantic(x=5)) != normalize_token(PlainPydantic(x=6))
+
+
+class _Counted:
+    """Counts how often ``normalize_token`` normalizes it."""
+
+    calls = 0
+
+
+@normalize_token.register(_Counted)
+def _normalize_counted(obj):
+    obj.calls += 1
+    return "counted"
+
+
+_needs_polymorphic_serialization = pytest.mark.skipif(
+    not _CcflowModel.model_config.get("polymorphic_serialization"), reason="nested models are digested separately only on pydantic>=2.13"
+)
+
+
+class TestNestedModelDigests:
+    """Nested models are tokenized by digest, once per computation however often they are referenced."""
+
+    class Leaf(_PlainPydantic):
+        x: int = 1
+
+    class Pair(_PlainPydantic):
+        a: "TestNestedModelDigests.Leaf"
+        b: "TestNestedModelDigests.Leaf"
+
+    def test_a_shared_model_is_normalized_once_per_computation(self):
+        class Holder(_PlainPydantic, arbitrary_types_allowed=True):
+            value: _Counted
+
+        class Shared(_PlainPydantic):
+            a: Holder
+            b: Holder
+
+        holder = Holder(value=_Counted())
+        compute_data_token(Shared(a=holder, b=holder))
+        assert holder.value.calls == 1, "the second reference reuses the first one's digest"
+        compute_data_token(Shared(a=holder, b=holder))
+        assert holder.value.calls == 2, "digests are not kept between computations"
+
+    def test_a_temporary_model_freed_mid_computation_does_not_lend_its_digest(self):
+        class Wrapped:
+            def __init__(self, x):
+                self.x = x
+
+        # Each call builds a throwaway model that is freed on return, so the next one can reuse its id.
+        @normalize_token.register(Wrapped)
+        def _wrapped(obj):
+            return normalize_token(self.Leaf(x=obj.x))
+
+        assert compute_data_token([Wrapped(1), Wrapped(2)]) != compute_data_token([Wrapped(1), Wrapped(1)])
+
+    def test_a_nested_change_changes_the_token_and_equal_data_gives_equal_tokens(self):
+        assert compute_data_token(self.Pair(a=self.Leaf(x=1), b=self.Leaf(x=1))) == compute_data_token(self.Pair(a=self.Leaf(x=1), b=self.Leaf(x=1)))
+        assert compute_data_token(self.Pair(a=self.Leaf(x=1), b=self.Leaf(x=1))) != compute_data_token(self.Pair(a=self.Leaf(x=1), b=self.Leaf(x=2)))
+
+
+TestNestedModelDigests.Pair.model_rebuild()
+
+
+class TestCacheKeyNestedModels:
+    """``cache_key()`` keys a model by its dump, digesting each nested ccflow model once."""
+
+    @_needs_polymorphic_serialization
+    def test_a_shared_model_is_dumped_once(self):
+        from ccflow import Flow
+
+        class Holder(_CcflowModel, arbitrary_types_allowed=True):
+            value: _Counted
+
+        class Model(CallableModel):
+            a: Holder
+            b: Holder
+
+            @Flow.call
+            def __call__(self, context: NullContext) -> GenericResult:
+                return GenericResult(value=0)
+
+        holder = Holder(value=_Counted())
+        model = Model(a=holder, b=holder)
+        cache_key(model)
+        assert holder.value.calls == 1
+        cache_key(ModelEvaluationContext(model=model, context=NullContext()))
+        assert holder.value.calls == 2
+
+    @_needs_polymorphic_serialization
+    def test_a_model_shared_by_flow_model_inputs_is_dumped_once(self):
+        from ccflow import Flow
+
+        class Leaf(CallableModel, arbitrary_types_allowed=True):
+            value: _Counted
+
+            @Flow.call
+            def __call__(self, context: NullContext) -> GenericResult:
+                return GenericResult(value=0)
+
+        @Flow.model
+        def combine(a: GenericResult, b: GenericResult) -> GenericResult:
+            return GenericResult(value=a.value + b.value)
+
+        leaf = Leaf(value=_Counted())
+        cache_key(combine(a=leaf, b=leaf))
+        assert leaf.value.calls == 1
+
+    def test_shared_and_equal_separate_models_give_the_same_key(self):
+        class Leaf(_CcflowModel):
+            x: int = 1
+
+        class Parent(ContextBase):
+            a: Leaf
+            b: list[Leaf]
+
+        leaf = Leaf()
+        assert cache_key(Parent(a=leaf, b=[leaf])) == cache_key(Parent(a=Leaf(), b=[Leaf()]))
+        assert cache_key(Parent(a=leaf, b=[leaf])) != cache_key(Parent(a=leaf, b=[Leaf(x=2)]))
+
+    def test_a_changed_registry_entry_changes_the_key(self):
+        from ccflow import ModelRegistry
+
+        class Leaf(_CcflowModel):
+            x: int
+
+        class Parent(ContextBase):
+            registry: ModelRegistry
+
+        first = Parent(registry=ModelRegistry(name="r", models={"e": Leaf(x=1)}))
+        second = Parent(registry=ModelRegistry(name="r", models={"e": Leaf(x=2)}))
+        assert cache_key(first) != cache_key(second)
+
+    def test_the_resolved_fn_replaces_the_stored_one(self):
+        from ccflow import Flow
+        from ccflow.callable import TransparentModelEvaluationContext
+        from ccflow.evaluators import LoggingEvaluator
+
+        class Model(CallableModel):
+            @Flow.call
+            def __call__(self, context: NullContext) -> GenericResult:
+                return GenericResult(value=0)
+
+        model = Model()
+        inner = ModelEvaluationContext(model=model, context=NullContext(), fn="__call__")
+        wrapped = TransparentModelEvaluationContext(model=LoggingEvaluator(), context=inner, fn="__deps__")
+        assert cache_key(wrapped) == cache_key(ModelEvaluationContext(model=model, context=NullContext(), fn="__deps__"))
+
+    @pytest.mark.parametrize(
+        "shape", ["field_serializer", "wildcard_field_serializer", "annotated", "annotated_items", "type_alias", "type_alias_items", "typed_dict"]
+    )
+    def test_a_field_with_a_serializer_stays_in_the_dump(self, shape):
+        from typing import Annotated, List  # noqa: UP035
+
+        from pydantic import PlainSerializer, field_serializer
+        from typing_extensions import TypeAliasType, TypedDict
+
+        class Child(_CcflowModel):
+            secret: int = Field(exclude=True)
+
+        by_secret = PlainSerializer(lambda child: child.secret)
+        ChildBySecret = TypeAliasType("ChildBySecret", Annotated[Child, by_secret])
+
+        class ByFieldSerializer(ContextBase):
+            child: Child
+
+            @field_serializer("child")
+            def _expose(self, child):
+                return child.secret
+
+        class ByWildcardFieldSerializer(ContextBase):
+            child: Child
+
+            @field_serializer("*")
+            def _expose(self, value):
+                return value.secret if isinstance(value, Child) else value
+
+        class ByAnnotated(ContextBase):
+            child: Annotated[Child, by_secret]
+
+        class ByAnnotatedItems(ContextBase):
+            # typing.List: before pydantic 2.13, ccflow wraps a builtin ``list[...]`` annotation in SerializeAsAny.
+            child: List[Annotated[Child, by_secret]]  # noqa: UP006
+
+        class ByTypeAlias(ContextBase):
+            child: ChildBySecret
+
+        class ByTypeAliasItems(ContextBase):
+            child: List[ChildBySecret]  # noqa: UP006
+
+        class Members(TypedDict):
+            child: Annotated[Child, by_secret]
+
+        class ByTypedDict(ContextBase):
+            child: Members
+
+        parent, wrap = {
+            "field_serializer": (ByFieldSerializer, lambda child: child),
+            "wildcard_field_serializer": (ByWildcardFieldSerializer, lambda child: child),
+            "annotated": (ByAnnotated, lambda child: child),
+            "annotated_items": (ByAnnotatedItems, lambda child: [child]),
+            "type_alias": (ByTypeAlias, lambda child: child),
+            "type_alias_items": (ByTypeAliasItems, lambda child: [child]),
+            "typed_dict": (ByTypedDict, lambda child: {"child": child}),
+        }[shape]
+
+        def make(secret):
+            return parent(child=wrap(Child(secret=secret)))
+
+        assert cache_key(make(1)) != cache_key(make(2))
 
 
 class TestNormalizeTokenNumpyPandas:

@@ -52,6 +52,10 @@ def _sha256_hexdigest(*parts: bytes | str) -> str:
 # ContextVar (rather than threading.local) so the visited set auto-isolates across asyncio tasks.
 _visited: contextvars.ContextVar[set | None] = contextvars.ContextVar("_ccflow_normalize_visited", default=None)
 
+# ``id(model) -> (model, token)`` for the models normalized in the current ``compute_data_token()`` call. Holding the
+# model keeps its id from being reused by another object before the call ends.
+_model_digests: contextvars.ContextVar[dict | None] = contextvars.ContextVar("_ccflow_model_digests", default=None)
+
 # Tracks functions currently being hashed to detect circular closure references.
 _hashing_functions: contextvars.ContextVar[set | None] = contextvars.ContextVar("_ccflow_hashing_functions", default=None)
 
@@ -331,7 +335,13 @@ def _normalize_type(obj):
 
 @normalize_token.register(_PydanticBaseModel)
 def _normalize_pydantic_basemodel(obj):
-    """Hash a pydantic model by its non-excluded fields (and any ``extra='allow'`` extras)."""
+    """Hash a pydantic model by its non-excluded fields (and any ``extra='allow'`` extras).
+
+    The model is represented by a digest of its canonical form, computed once per ``compute_data_token()`` call.
+    """
+    digests = _model_digests.get()
+    if digests is not None and id(obj) in digests:
+        return digests[id(obj)][1]
 
     def build():
         type_path = f"{type(obj).__module__}.{type(obj).__qualname__}"
@@ -343,7 +353,13 @@ def _normalize_pydantic_basemodel(obj):
         extras_canonical = tuple(sorted(((k, normalize_token(v)) for k, v in extras.items()), key=repr))
         return ("pydantic", type_path, fields, extras_canonical)
 
-    return _with_cycle_check(obj, build)
+    canonical = _with_cycle_check(obj, build)
+    if canonical[0] == "__cycle__":
+        return canonical
+    token = ("pydantic", canonical[1], _sha256_hexdigest(repr(canonical)))
+    if digests is not None:
+        digests[id(obj)] = (obj, token)
+    return token
 
 
 def _register_numpy() -> None:
@@ -387,21 +403,17 @@ _register_numpy()
 
 def tokenize(*args: Any, **kwargs: Any) -> str:
     """Return a deterministic SHA-256 hex digest of the given args/kwargs (variadic to match ``dask.base.tokenize``)."""
-    payload = (args, kwargs) if kwargs else args
-    visited_token = _visited.set(set())
-    try:
-        return _sha256_hexdigest(repr(normalize_token(payload)))
-    finally:
-        _visited.reset(visited_token)
+    return compute_data_token((args, kwargs) if kwargs else args)
 
 
 def compute_data_token(value: Any) -> str:
     """Compute a deterministic data token for a single value."""
-    visited_token = _visited.set(set())
+    visited_token, digests_token = _visited.set(set()), _model_digests.set({})
     try:
         return _sha256_hexdigest(repr(normalize_token(value)))
     finally:
         _visited.reset(visited_token)
+        _model_digests.reset(digests_token)
 
 
 def compute_cache_token(*, data_values: Iterable[Any] = (), behavior_classes: Iterable[type] = ()) -> str:
