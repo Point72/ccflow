@@ -60,7 +60,7 @@ Evaluators control *how* a `CallableModel` runs. Set one through `FlowOptions` (
 | :---------------------------------- | :------------------ | :--------------------------------------------------------------------------------------------------- |
 | `LazyEvaluator`                     | `ccflow.evaluators` | Runs the callable only once an attribute of the result is queried.                                   |
 | `LoggingEvaluator`                  | `ccflow.evaluators` | Logs information about evaluating the callable (the default).                                        |
-| `MemoryCacheEvaluator`              | `ccflow.evaluators` | Caches results in memory.                                                                            |
+| `MemoryCacheEvaluator`              | `ccflow.evaluators` | Caches results in memory, optionally keeping only the `maxsize` most recently used.                  |
 | `MultiEvaluator`                    | `ccflow.evaluators` | Combines multiple evaluators.                                                                        |
 | `GraphEvaluator`                    | `ccflow.evaluators` | Evaluates the dependency graph in topologically sorted order, running each node once per evaluation. |
 | `RetryEvaluator`                    | `ccflow.evaluators` | Retries evaluation on failure with exponential backoff and jitter.                                   |

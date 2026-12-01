@@ -1,4 +1,5 @@
 import logging
+from collections import OrderedDict
 from collections.abc import Callable
 from types import MappingProxyType, UnionType
 from typing import Annotated, Any, Union, get_args, get_origin
@@ -443,8 +444,12 @@ def effective_cache_key(model: CallableModel, context: ContextBase) -> bytes:
 class MemoryCacheEvaluator(EvaluatorBase):
     """Evaluator that caches results in memory."""
 
+    maxsize: int | None = Field(
+        None, gt=0, description="Maximum number of results to keep, evicting the least recently used first. None keeps every result."
+    )
+
     # Note: We make the cache attributes private, so they don't affect tokenization of the MemoryCacheEvaluator itself
-    _cache: dict[bytes, ResultType] = PrivateAttr({})
+    _cache: OrderedDict[bytes, ResultType] = PrivateAttr(default_factory=OrderedDict)
     _ids: dict[bytes, ModelEvaluationContext] = PrivateAttr({})
 
     def is_transparent(self, context: ModelEvaluationContext) -> bool:
@@ -474,10 +479,17 @@ class MemoryCacheEvaluator(EvaluatorBase):
         if context.options.get("volatile") or not context.options.get("cacheable"):
             return context()
         key = self.key(context)
-        if key not in self._cache:
-            self._ids[key] = context
-            self._cache[key] = context()
-        return self._cache[key]
+        if key in self._cache:
+            self._cache.move_to_end(key)
+            return self._cache[key]
+        result = context()
+        self._cache[key] = result
+        self._ids[key] = context
+        if self.maxsize is not None:
+            while len(self._cache) > self.maxsize:
+                evicted, _ = self._cache.popitem(last=False)
+                del self._ids[evicted]
+        return result
 
     def __deepcopy__(self, memo):
         # Without this, when the framework makes deep copies of the evaluator (when used in the ModelEvaluationContext),
