@@ -123,8 +123,14 @@ def refs_resolver(key: str, *, _root_: DictConfig) -> dict[str, str]:
 
 
 def read_text_resolver(path: str, resource: str | None = None) -> str:
-    """Return the text of the file at `path`, or of `resource` inside the installed package `path`."""
-    return (files(path) / resource if resource else Path(path)).read_text(encoding="utf-8")
+    """Return the text of the file at `path`, or of `resource` inside the installed package `path`.
+
+    Text containing "${" is rejected, as it would be resolved as an interpolation when the config is instantiated.
+    """
+    text = (files(path) / resource if resource else Path(path)).read_text(encoding="utf-8")
+    if "${" in text:
+        raise ValueError(f"read_text does not accept text containing '${{': {resource or path}")
+    return text
 
 
 # Register a resolver to return the current date in a specified timezone. If none, uses local time

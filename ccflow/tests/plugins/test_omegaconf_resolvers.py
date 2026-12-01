@@ -185,6 +185,13 @@ def test_read_text(tmp_path):
     assert conf["out"] == (Path(ccflow.__file__).parent / "examples" / "calculator" / resource).read_text()
 
 
+def test_read_text_rejects_interpolation(tmp_path):
+    (tmp_path / "prompt.md").write_text("${cc.cmd:echo executed}")
+    conf = OmegaConf.create({"out": f"${{cc.read_text:{tmp_path / 'prompt.md'}}}"})
+    with pytest.raises(InterpolationResolutionError, match="does not accept text containing"):
+        conf["out"]
+
+
 def test_ref_and_refs_share_registered_models():
     leaf = {"_target_": f"{__name__}.Leaf"}
     conf = OmegaConf.create(
