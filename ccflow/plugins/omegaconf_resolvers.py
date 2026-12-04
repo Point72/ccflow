@@ -1,6 +1,7 @@
 import re
 import sys
 from datetime import date, datetime, time
+from importlib.resources import files
 from pathlib import Path
 from socket import gethostname
 from subprocess import check_output
@@ -92,6 +93,46 @@ def dict_from_tuples_resolver(tuples: list[list]) -> dict:
     return result
 
 
+_ABSENT = object()
+
+
+def _select_for_ref(key: str, root: DictConfig):
+    """Return the value at the absolute config key `key`, raising if its parent is absent or a value is mandatory."""
+    if key.startswith("."):
+        raise ValueError(f"'{key}' is a relative config key; refer to it by its absolute key")
+    parent = key.rpartition(".")[0]
+    if parent and OmegaConf.select(root, parent, default=_ABSENT, throw_on_missing=True) is _ABSENT:
+        raise KeyError(f"'{key}' refers to '{parent}', which the config does not contain")
+    return OmegaConf.select(root, key, throw_on_missing=True)
+
+
+def ref_resolver(key: str, *, _root_: DictConfig) -> str | None:
+    """Return the registry path of `key` (dots become slashes), or None when the config holds no value at `key`."""
+    return None if _select_for_ref(key, _root_) is None else "/" + key.replace(".", "/")
+
+
+def refs_resolver(key: str, *, _root_: DictConfig) -> dict[str, str]:
+    """Return the registry path of each non-null entry of the mapping at `key`, by entry name."""
+    mapping = _select_for_ref(key, _root_)
+    if mapping is None:
+        return {}
+    if not isinstance(mapping, DictConfig):
+        raise TypeError(f"'{key}' holds a {type(mapping).__name__}, not a mapping")
+    path = "/" + key.replace(".", "/")
+    return {str(name): f"{path}/{name}" for name, value in mapping.items() if value is not None}
+
+
+def read_text_resolver(path: str, resource: str | None = None) -> str:
+    """Return the text of the file at `path`, or of `resource` inside the installed package `path`.
+
+    Text containing "${" is rejected, as it would be resolved as an interpolation when the config is instantiated.
+    """
+    text = (files(path) / resource if resource else Path(path)).read_text(encoding="utf-8")
+    if "${" in text:
+        raise ValueError(f"read_text does not accept text containing '${{': {resource or path}")
+    return text
+
+
 # Register a resolver to return the current date in a specified timezone. If none, uses local time
 register_omegaconf_resolver("today_at_tz", today_resolver)
 
@@ -138,6 +179,15 @@ register_omegaconf_resolver("is_missing", lambda a, *, _parent_: a not in _paren
 
 # Register a resolver to run a command and return the value
 register_omegaconf_resolver("cmd", lambda cmd: check_output([cmd], shell=True).decode("utf-8").rstrip("\n"))
+
+# Refer to the registered model at a config key, or null when the key is null or absent
+register_omegaconf_resolver("cc.ref", ref_resolver)
+
+# Refer to each registered model in a mapping by name, leaving out null entries
+register_omegaconf_resolver("cc.refs", refs_resolver)
+
+# Read the text of a file, or of a resource inside an installed package
+register_omegaconf_resolver("cc.read_text", read_text_resolver)
 
 # Register a resolver to format a date/datetime object or config into a formatted string
 register_omegaconf_resolver("strftime", date_resolver)

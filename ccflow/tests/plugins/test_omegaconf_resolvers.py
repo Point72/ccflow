@@ -4,9 +4,23 @@ from pathlib import Path
 from socket import gethostname
 from unittest.mock import patch
 
+import pytest
 from omegaconf import OmegaConf
+from omegaconf.errors import InterpolationResolutionError
 
+import ccflow
+from ccflow import BaseModel, ModelRegistry
 from ccflow.plugins.omegaconf_resolvers import register_omegaconf_resolver
+
+
+class Leaf(BaseModel):
+    x: int = 0
+
+
+class Node(BaseModel):
+    one: Leaf | None = None
+    off: Leaf | None = None
+    many: dict[str, Leaf] | None = None
 
 
 def test_today_resolver():
@@ -98,6 +112,127 @@ def test_is_missing():
 def test_cmd_resolver():
     conf = OmegaConf.create({"out": "${cmd:echo foo}"})
     assert conf["out"] == "foo"
+
+
+def test_ref():
+    conf = OmegaConf.create(
+        {"a": {"b": 1, "c": None}, "c": None, "out": "${cc.ref:a}", "nested": "${cc.ref:a.b}", "null": "${cc.ref:c}", "absent": "${cc.ref:d}"}
+    )
+    assert conf["out"] == "/a"
+    assert conf["nested"] == "/a/b"
+    assert conf["null"] is None
+    assert conf["absent"] is None
+    conf = OmegaConf.create(
+        {"a": {"c": None}, "nested_null": "${cc.ref:a.c}", "nested_absent": "${cc.ref:a.d}", "null_parent": "${cc.ref:c.d}", "c": None}
+    )
+    assert conf["nested_null"] is None
+    assert conf["nested_absent"] is None
+    assert conf["null_parent"] is None
+
+
+@pytest.mark.parametrize(
+    ("value", "match"),
+    [
+        ({"leaves": {"a": 1}, "out": "${cc.ref:leavs.a}"}, "does not contain"),
+        ({"a": "???", "out": "${cc.ref:a}"}, "Missing mandatory value"),
+        ({"a": "???", "out": "${cc.ref:a.b}"}, "Missing mandatory value"),
+        ({"a": {"b": 1}, "out": "${cc.ref:.a}"}, "relative config key"),
+    ],
+    ids=["absent_parent", "missing", "missing_parent", "relative"],
+)
+def test_ref_rejects(value, match):
+    with pytest.raises(InterpolationResolutionError, match=match):
+        OmegaConf.create(value)["out"]
+
+
+def test_refs():
+    conf = OmegaConf.create(
+        {"a": {"b": {"x": 1, "y": None, "z": 2}, 1: {"x": 1}}, "out": "${cc.refs:a.b}", "absent": "${cc.refs:c}", "ints": "${cc.refs:a}"}
+    )
+    assert conf["out"] == {"x": "/a/b/x", "z": "/a/b/z"}
+    assert conf["absent"] == {}
+    assert conf["ints"] == {"b": "/a/b", "1": "/a/1"}
+
+
+@pytest.mark.parametrize(
+    ("value", "match"),
+    [
+        ({"a": [1, 2], "out": "${cc.refs:a}"}, "holds a ListConfig, not a mapping"),
+        ({"a": 1, "out": "${cc.refs:a}"}, "holds a int, not a mapping"),
+        ({"a": "???", "out": "${cc.refs:a}"}, "Missing mandatory value"),
+        ({"a": {}, "out": "${cc.refs:b.c}"}, "does not contain"),
+    ],
+    ids=["list", "scalar", "missing", "absent_parent"],
+)
+def test_refs_rejects(value, match):
+    with pytest.raises(InterpolationResolutionError, match=match):
+        OmegaConf.create(value)["out"]
+
+
+def test_new_resolvers_are_only_registered_with_the_prefix():
+    for name in ("ref", "refs", "read_text"):
+        assert OmegaConf.has_resolver(f"cc.{name}")
+        assert not OmegaConf.has_resolver(name)
+
+
+def test_read_text(tmp_path):
+    (tmp_path / "prompt.md").write_text("# Prompt\n")
+    conf = OmegaConf.create({"out": f"${{cc.read_text:{tmp_path / 'prompt.md'}}}"})
+    assert conf["out"] == "# Prompt\n"
+
+    resource = "config/function/scale.yaml"
+    conf = OmegaConf.create({"out": f"${{cc.read_text:ccflow.examples.calculator,{resource}}}"})
+    assert conf["out"] == (Path(ccflow.__file__).parent / "examples" / "calculator" / resource).read_text()
+
+
+def test_read_text_rejects_interpolation(tmp_path):
+    (tmp_path / "prompt.md").write_text("${cc.cmd:echo executed}")
+    conf = OmegaConf.create({"out": f"${{cc.read_text:{tmp_path / 'prompt.md'}}}"})
+    with pytest.raises(InterpolationResolutionError, match="does not accept text containing"):
+        conf["out"]
+
+
+def test_ref_and_refs_share_registered_models():
+    leaf = {"_target_": f"{__name__}.Leaf"}
+    conf = OmegaConf.create(
+        {
+            "leaves": {"a": {**leaf, "x": 1}, "b": {**leaf, "x": 2}, "c": None},
+            "nothing": None,
+            "node": {"_target_": f"{__name__}.Node", "one": "${cc.ref:leaves.a}", "off": "${cc.ref:nothing}", "many": "${cc.refs:leaves}"},
+        }
+    )
+    registry = ModelRegistry(name="test").load_config(conf)
+    node = registry["node"]
+    assert node.one is registry["leaves/a"]
+    assert node.off is None
+    assert list(node.many) == ["a", "b"]
+    assert all(model is registry[f"leaves/{name}"] for name, model in node.many.items())
+
+
+def test_ref_and_refs_share_models_in_a_lazy_registry():
+    leaf = {"_target_": f"{__name__}.Leaf"}
+    conf = OmegaConf.create(
+        {
+            "lazy": {
+                "_target_": "ccflow.base.LazyRegistry",
+                "_recursive_": False,
+                "leaves": {"a": {**leaf, "x": 1}, "b": {**leaf, "x": 2}},
+                "node": {"_target_": f"{__name__}.Node", "one": "${cc.ref:lazy.leaves.a}", "many": "${cc.refs:lazy.leaves}"},
+            }
+        }
+    )
+    registry = ModelRegistry(name="test").load_config(conf)
+    node = registry["lazy/node"]
+    assert node.one is registry["lazy/leaves/a"]
+    assert all(model is registry[f"lazy/leaves/{name}"] for name, model in node.many.items())
+
+
+def test_ref_relative_to_a_config_key_raises(tmp_path):
+    leaf = {"_target_": f"{__name__}.Leaf"}
+    path = tmp_path / "config.yaml"
+    OmegaConf.save({"sub": {"leaves": {"a": leaf}, "node": {"_target_": f"{__name__}.Node", "one": "${cc.ref:leaves.a}"}}}, path)
+    with pytest.raises(InterpolationResolutionError, match="does not contain"):
+        ModelRegistry(name="test").load_config_from_path(path, config_key="sub")
 
 
 def test_date():
