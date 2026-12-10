@@ -1,7 +1,7 @@
 from typing import Any
 
+import meteorjson
 import numpy as np
-import orjson
 
 from .enums import _CSP_ENUM, Enum
 
@@ -16,15 +16,15 @@ def _remove_dict_enums(obj: Any) -> Any:
 
 def orjson_dumps(v, default=None, *arga, **kwargs) -> str:
     """Robust wrapping of orjson dumps to help implement serialization."""
-    # orjson.dumps returns bytes, to match standard json.dumps we need to decode
+    # meteorjson.dumps returns bytes, to match standard json.dumps we need to decode
     # The default passed to orjson seems to be a partial function
     # with the json_encoders as the first argument. We try to perform the
     # conversion
-    options = orjson.OPT_NON_STR_KEYS | orjson.OPT_NAIVE_UTC | orjson.OPT_SERIALIZE_NUMPY
+    options = meteorjson.OPT_NON_STR_KEYS | meteorjson.OPT_NAIVE_UTC | meteorjson.OPT_SERIALIZE_NUMPY
     # orjson serialization fails when legacy csp enums are used as dict keys, while IntEnum-based csp enums
     # serialize as integers. Convert both representations to names first. See https://github.com/ijl/orjson/issues/445
     value = _remove_dict_enums(v) if _CSP_ENUM else v
-    return orjson.dumps(
+    return meteorjson.dumps(
         value,
         default=default,
         option=options,

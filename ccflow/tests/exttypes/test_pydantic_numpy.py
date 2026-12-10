@@ -63,13 +63,13 @@ def test_unspecified_npdtype():
 
 
 def test_json():
-    import orjson
+    import meteorjson
 
     class MySettingsNoGeneric(BaseModel):
         K: NDArray
 
     cfg = MySettingsNoGeneric(K=[1, 2])
-    jdata = orjson.loads(cfg.model_dump_json())
+    jdata = meteorjson.loads(cfg.model_dump_json())
 
     assert "K" in jdata
     assert isinstance(jdata["K"], list)

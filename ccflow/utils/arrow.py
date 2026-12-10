@@ -2,7 +2,7 @@
 
 from typing import Any
 
-import orjson
+import meteorjson
 import pyarrow as pa
 
 from ccflow.serialization import orjson_dumps
@@ -83,5 +83,5 @@ def get_field_metadata(table: pa.Table) -> dict[str, Any]:
     for field in table.schema:
         raw_metadata = field.metadata
         if raw_metadata:
-            metadata[field.name] = {k.decode("UTF-8"): orjson.loads(v) for k, v in raw_metadata.items()}
+            metadata[field.name] = {k.decode("UTF-8"): meteorjson.loads(v) for k, v in raw_metadata.items()}
     return metadata
