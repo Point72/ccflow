@@ -42,7 +42,7 @@ dependencies = [
     "jinja2",
     "narwhals",
     "numpy<3",
-    "orjson",
+    "meteorjson",
     "packaging",
     "pyarrow",
     "pydantic>=2.6,<3",
