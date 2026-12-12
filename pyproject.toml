@@ -33,6 +33,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 
 dependencies = [
@@ -80,12 +81,14 @@ otel = [
     "opentelemetry-api",
 ]
 develop = [
+    "benched",
     "build",
     "bump-my-version",
     "check-dist",
     "codespell",
     "hatchling",
     "mdformat",
+    "mdformat-myst",
     "mdformat-tables>=1",
     "ruff",
     "toml",
@@ -125,6 +128,7 @@ develop = [
     "httpx2",
     "pytest",
     "pytest-asyncio",
+    "pytest-benchmark",
     "pytest-cov",
     "pytest-mock",
     "pytest-sugar",
@@ -149,6 +153,9 @@ ccflow-ui-spaday = "ccflow.ui.spaday.cli:main"
 Repository = "https://github.com/Point72/ccflow"
 Homepage = "https://github.com/Point72/ccflow"
 
+[tool.benched]
+benchmark_paths = ["ccflow/benchmarks"]
+
 [tool.bumpversion]
 current_version = "0.10.0"
 commit = true
@@ -168,7 +175,7 @@ replace = 'version = "{new_version}"'
 [tool.coverage.run]
 branch = true
 omit = [
-    "ccflow/tests/integration/",
+    "ccflow/tests/integration/*",
 ]
 
 [tool.coverage.report]
@@ -208,6 +215,10 @@ exclude = [
 addopts = [
     "-vvv",
     "--junitxml=junit.xml",
+]
+markers = [
+    "ci: benchmark cases small enough to run on every change",
+    "full: benchmark cases that only run in a full benchmark sweep",
 ]
 testpaths = "ccflow/tests"
 

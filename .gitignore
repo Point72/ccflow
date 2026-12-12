@@ -13,6 +13,10 @@ __pycache__/
 *.exp
 *.lib
 
+# vcpkg
+vcpkg/
+vcpkg_installed/
+
 # Rust
 target
 target-capi
@@ -84,6 +88,9 @@ celerybeat.pid
 # Airspeed Velocity
 .asv
 
+# Benchmarks
+.benched/
+
 # Environments
 .env
 .venv
@@ -142,6 +149,7 @@ ccflow/labextension
 
 # Emscripten SDK (locally installed)
 emsdk
+.pyodide_build/
 
 # Mac
 .DS_Store
@@ -153,6 +161,7 @@ emsdk
 # AI
 ROADMAP.md
 AGENTS.md
+HUMANS.md
 .github/hooks/sdlc.json
 .superpowers
 
