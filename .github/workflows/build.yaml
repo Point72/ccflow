@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -54,7 +54,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Python
-        uses: actions-ext/python/setup@c8228d827a81b9f8c808825328af361c45461ba3
+        uses: actions-ext/python/setup@fb98dab1f2c7df3a66fa52c2bdf5525ec28b2c4e
         with:
           version: ${{ matrix.python-version }}
 
@@ -85,10 +85,14 @@ jobs:
         if: ${{ matrix.dependencies == '' }}
 
       - name: Publish test results
-        uses: EnricoMi/publish-unit-test-result-action@7622c5bf3d112a72ab4fa3951c2aa5723d8ab92d  # v2.25.0
+        uses: EnricoMi/publish-unit-test-result-action@da5b7be67623cd59bbbd1a0ce4f022050a55605f  # v2.26.0
         with:
           files: '**/junit.xml'
         if: ${{ matrix.os == 'ubuntu-latest' && matrix.dependencies == '' }}
+
+      # runs after the test results are published so the benchmark run cannot clobber junit.xml
+      - name: Benchmark
+        run: make benchmark-ci
 
       - name: Upload coverage
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5  # v7.1.1
@@ -99,13 +103,13 @@ jobs:
         run: make dist
 
       - name: Test wheel
-        uses: actions-ext/python/test-wheel@c8228d827a81b9f8c808825328af361c45461ba3
+        uses: actions-ext/python/test-wheel@fb98dab1f2c7df3a66fa52c2bdf5525ec28b2c4e
         with:
           module: ccflow
         if: ${{ matrix.dependencies == '' }}
 
       - name: Test source distribution
-        uses: actions-ext/python/test-sdist@c8228d827a81b9f8c808825328af361c45461ba3
+        uses: actions-ext/python/test-sdist@fb98dab1f2c7df3a66fa52c2bdf5525ec28b2c4e
         with:
           module: ccflow
         if: ${{ matrix.dependencies == '' }}

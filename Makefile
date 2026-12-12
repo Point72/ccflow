@@ -7,9 +7,7 @@ develop:  ## install dependencies and build library
 	uv pip install -e .[develop]
 
 requirements:  ## install prerequisite python build requirements
-	python -m pip install --upgrade pip toml
-	python -m pip install `python -c 'import toml; c = toml.load("pyproject.toml"); print("\n".join(c["build-system"]["requires"]))'`
-	python -m pip install `python -c 'import toml; c = toml.load("pyproject.toml"); print(" ".join(c["project"]["optional-dependencies"]["develop"]))'`
+	uv pip install -r pyproject.toml --extra develop
 
 build:  ## build the python library
 	python -m build -n
@@ -27,16 +25,16 @@ lint-py:  ## lint python with ruff
 	python -m ruff format --check ccflow
 
 lint-docs:  ## lint docs with mdformat and codespell
-	python -m mdformat --check README.md docs/wiki/
-	python -m codespell_lib README.md docs/wiki/
+	python -m mdformat --check README.md $(wildcard docs/src) docs/wiki/
+	python -m codespell_lib README.md $(wildcard docs/src) docs/wiki/
 
 fix-py:  ## autoformat python code with ruff
 	python -m ruff check --fix ccflow
 	python -m ruff format ccflow
 
 fix-docs:  ## autoformat docs with mdformat and codespell
-	python -m mdformat README.md docs/wiki/
-	python -m codespell_lib --write README.md docs/wiki/
+	python -m mdformat README.md $(wildcard docs/src) docs/wiki/
+	python -m codespell_lib --write README.md $(wildcard docs/src) docs/wiki/
 
 lint: lint-py lint-docs  ## run all linters
 lints: lint
@@ -52,7 +50,7 @@ check-dist:  ## check python sdist and wheel with check-dist
 	check-dist -v
 
 check-types:  ## check python types with ty
-	ty check --python $$(which python)
+	python -m ty check
 
 checks: check-dist
 
@@ -72,6 +70,26 @@ coverage:  ## run tests and collect test coverage
 
 # Alias
 tests: test
+
+##############
+# BENCHMARKS #
+##############
+.PHONY: benchmark benchmark-ci benchmark-list benchmark-publish benchmark-view
+
+benchmark:  ## run the full benchmark suite
+	python -m benched run
+
+benchmark-ci:  ## run the quick benchmark subset without timing it
+	python -m pytest ccflow/benchmarks --benchmark-disable -m "ci"
+
+benchmark-list:  ## list collected benchmarks
+	python -m benched list
+
+benchmark-publish:  ## generate website of benchmark results
+	python -m benched report --format html --output build/benchmarks
+
+benchmark-view: benchmark-publish  ## view website of benchmark results
+	python -m benched serve build/benchmarks --port 8000 --open
 
 ###########
 # VERSION #

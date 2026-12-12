@@ -7,6 +7,7 @@
 - [Build](#build)
 - [Lint and Autoformat](#lint-and-autoformat)
 - [Testing](#testing)
+- [Benchmarking](#benchmarking)
 
 ## Make commands
 
@@ -100,4 +101,28 @@ make develop
 
 ```bash
 make test
+```
+
+## Benchmarking
+
+`ccflow` benchmarks live in `ccflow/benchmarks` and use [`pytest-benchmark`](https://pytest-benchmark.readthedocs.io/), driven by [`benched`](https://github.com/1kbgz/benched). Cases marked `ci` are small enough to run on every change, while cases marked `full` only run as part of the complete sweep.
+
+**Quick benchmark subset** (no timing, used by CI)
+
+```bash
+make benchmark-ci
+```
+
+**Full benchmark suite**
+
+```bash
+make benchmark
+```
+
+**List, publish, and view benchmark results**
+
+```bash
+make benchmark-list
+make benchmark-publish
+make benchmark-view
 ```
