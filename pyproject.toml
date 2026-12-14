@@ -57,7 +57,7 @@ full = [
     "bleach",
     "cexprtk",
     "duckdb",
-    "emails>=1.1",
+    "emails>=1.1.3",
     "hydra-core",
     "IPython",
     "lerna>2.1.0",
@@ -104,7 +104,7 @@ develop = [
     "cexprtk",
     "csp>=0.8.0,<1; python_version < '3.14'",  # TODO: remove when when 3.14 wheels disted
     "duckdb",
-    "emails>=1.1",
+    "emails>=1.1.3",
     "hydra-core",
     "IPython",
     "lerna>2.1.0",
