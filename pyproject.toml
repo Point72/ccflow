@@ -152,9 +152,6 @@ test = [
 [project.scripts]
 ccflow-ui-spaday = "ccflow.ui.spaday.cli:main"
 
-[project.entry-points."hydra.lernaplugins"]
-ccflow = "pkg:ccflow.conf"
-
 [project.urls]
 Repository = "https://github.com/Point72/ccflow"
 Homepage = "https://github.com/Point72/ccflow"

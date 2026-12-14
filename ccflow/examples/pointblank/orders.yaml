@@ -1,13 +1,8 @@
 defaults:
-  - override /pointblank/checks: [ccflow/relative_drop]
   - _self_
 
 vars:
-  column: orders
-  group_by: region
-  order_by: date
   max_drop: 0.5
-  latest_only: true
 
 tbl_name: Daily order ingestion
 tbl:
@@ -20,10 +15,21 @@ tbl:
 thresholds:
   warning: 1
 
+steps:
+  - col_vals_expr:
+      brief: Compare each region's latest order count with its previous one
+      pre: |
+        lambda df: (
+            df.with_columns(previous_orders=pl.col("orders").shift(1).over("region", order_by="date"))
+            .filter(pl.col("date") == pl.col("date").max())
+            .with_columns(minimum_orders=pl.col("previous_orders") - pl.col("previous_orders") * ${vars.max_drop})
+        )
+      expr: pl.col("previous_orders").is_null() | (pl.col("orders") >= pl.col("minimum_orders"))
+
 final_actions:
   - _target_: ccflow.pointblank.PublishValidationFailure
     min_severity: warning
-    extract_columns: [region, date, orders, ccflow_previous, ccflow_minimum]
+    extract_columns: [region, date, orders, previous_orders, minimum_orders]
     publisher:
       _target_: ccflow.publishers.EmailPublisher
       email:
@@ -39,7 +45,7 @@ final_actions:
             <p>{{ n_failing_steps }} of {{ n_steps }} checks failed.</p>
             {% for row in failures %}
             <p>{{ row.region }} ({{ row.date }}): orders dropped by
-            {{ '{:.0%}'.format(1 - row.orders / row.ccflow_previous) }}.
-            Expected at least {{ '{:,.0f}'.format(row.ccflow_minimum) }} orders;
+            {{ '{:.0%}'.format(1 - row.orders / row.previous_orders) }}.
+            Expected at least {{ '{:,.0f}'.format(row.minimum_orders) }} orders;
             received {{ '{:,}'.format(row.orders) }}.</p>
             {% endfor %}

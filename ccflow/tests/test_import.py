@@ -11,26 +11,6 @@ class TestImports(TestCase):
         if res.returncode != 0:
             raise AssertionError(res.stderr)
 
-    def test_without_pointblank_dependencies(self):
-        code = textwrap.dedent(
-            """
-            import sys
-            import unittest
-
-            sys.modules.update({"polars": None, "pointblank": None})
-            from ccflow import NullPublisher
-            from ccflow.pointblank import PublishValidationFailure, RelativeDrop
-
-            case = unittest.TestCase()
-            with case.assertRaisesRegex(ImportError, "pip install .*polars"):
-                RelativeDrop(column="orders", group_by="region", order_by="date")
-            with case.assertRaisesRegex(ImportError, "pip install .*pointblank"):
-                PublishValidationFailure(publisher=NullPublisher())
-            """
-        )
-        res = subprocess.run([sys.executable, "-c", code], capture_output=True, check=False, text=True)
-        self.assertEqual(res.returncode, 0, res.stderr)
-
     def test_without_hydra(self):
         # hydra-core (and omegaconf, which it brings in) is optional; only config loading should need it.
         code = textwrap.dedent(

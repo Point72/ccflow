@@ -2,27 +2,24 @@
 
 A nightly import can finish successfully even when a region reports far fewer orders than usual. Use [Pointblank](https://posit-dev.github.io/pointblank/) to check the counts and a ccflow publisher to notify the team once per run.
 
-## Check for a drop in each region
+## Publish one alert per validation run
 
-From the root of a ccflow checkout, install ccflow and Pointblank's ccflow and Polars integrations in the same environment:
+From the root of a ccflow checkout, install ccflow and Pointblank's Hydra and Polars integrations in the same environment:
 
 ```bash
-python -m pip install . 'pointblank[ccflow,pl]>=1.4'
+python -m pip install . 'pointblank[hydra,pl]>=1.4'
 ```
 
-Installation registers `ccflow/relative_drop` with Hydra. Save the following as `orders.yaml` in your working directory. It logs a warning without connecting to a mail server.
+Add `ccflow.pointblank.PublishValidationFailure` to `final_actions` in a Pointblank configuration. The action passes the run summary to a ccflow publisher after all steps finish. You can use it with your existing checks.
+
+For a runnable example, save the following as `orders.yaml`. The `col_vals_expr` step compares each region's latest order count with its previous count. The final action logs a warning without connecting to a mail server.
 
 ```yaml
 defaults:
-  - override /pointblank/checks: [ccflow/relative_drop]
   - _self_
 
 vars:
-  column: orders
-  group_by: region
-  order_by: date
   max_drop: 0.5
-  latest_only: true
 
 tbl_name: Daily order ingestion
 tbl:
@@ -35,10 +32,20 @@ tbl:
 thresholds:
   warning: 1
 
+steps:
+  - col_vals_expr:
+      pre: |
+        lambda df: (
+            df.with_columns(previous_orders=pl.col("orders").shift(1).over("region", order_by="date"))
+            .filter(pl.col("date") == pl.col("date").max())
+            .with_columns(minimum_orders=pl.col("previous_orders") - pl.col("previous_orders") * ${vars.max_drop})
+        )
+      expr: pl.col("previous_orders").is_null() | (pl.col("orders") >= pl.col("minimum_orders"))
+
 final_actions:
   - _target_: ccflow.pointblank.PublishValidationFailure
     min_severity: warning
-    extract_columns: [region, orders, ccflow_previous, ccflow_minimum]
+    extract_columns: [region, orders, previous_orders, minimum_orders]
     publisher:
       _target_: ccflow.publishers.LogPublisher
       level: warning
@@ -53,13 +60,11 @@ pb run orders.yaml --allow-python vars.max_drop=0.95
 
 The first run checks two rows. Europe drops from 8,200 orders to 820, below the minimum of 4,100. North America passes. The second run allows a 95% drop, so both regions pass and the publisher stays silent.
 
-## Apply the check to your table
+## Choose when to notify the team
 
-Replace `tbl` with a Polars source, for example `tbl: {_target_: polars.read_parquet, source: orders.parquet}`. Set `column` to a nonnegative measure, `group_by` to one or more grouping columns, and `order_by` to the observation date or sequence number.
+The example computes the previous count before filtering to the latest date. Include one row per region and date. A new region with no previous count passes. A region missing entirely on the latest date has no row to check.
 
-Supply one row per group and ordering key. Include the previous observations in the input: `latest_only: true` computes the comparison first, then checks only rows at the latest date in the table. A group with no previous value passes. A group missing entirely on that date has no row to check. To check the entire history, set `latest_only: false`.
-
-The three thresholds control different decisions:
+Adjust the step and the notification policy independently:
 
 - `max_drop: 0.5` fails a row only when the drop exceeds 50%. An exact 50% drop passes.
 - `thresholds.warning: 1` raises a warning when at least one row fails the check.
@@ -79,8 +84,8 @@ python -m aiosmtpd -n -l 127.0.0.1:8025
 In a second terminal in the same environment, run:
 
 ```bash
-python -m ccflow.examples.pointblank
-python -m ccflow.examples.pointblank vars.max_drop=0.95
+python ccflow/examples/pointblank/__main__.py
+python ccflow/examples/pointblank/__main__.py vars.max_drop=0.95
 ```
 
-The [example runner](https://github.com/Point72/ccflow/blob/main/ccflow/examples/pointblank/__main__.py) calls Pointblank's `ValidationModel` with a `NullContext` and prints the JSON report. The capture server receives one message titled `[WARNING] Daily order ingestion` from the first run and none from the second. Stop the server with `Ctrl+C`.
+The [example runner](https://github.com/Point72/ccflow/blob/main/ccflow/examples/pointblank/__main__.py) calls Pointblank's `hydra_interrogate` and prints the JSON report. The capture server receives one message titled `[WARNING] Daily order ingestion` from the first run and none from the second. Stop the server with `Ctrl+C`.

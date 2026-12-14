@@ -1,10 +1,7 @@
-"""Pointblank checks and final actions for Hydra validation configurations."""
+"""Publish Pointblank validation summaries through ccflow publishers."""
 
-from __future__ import annotations
-
-from collections.abc import Callable
 from importlib import import_module
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
 from pydantic import Field, model_validator
 from typing_extensions import Self
@@ -12,57 +9,7 @@ from typing_extensions import Self
 from .base import BaseModel
 from .publisher import BasePublisher
 
-if TYPE_CHECKING:
-    import polars as pl
-
-__all__ = ("PublishValidationFailure", "RelativeDrop")
-
-
-def _require_polars() -> None:
-    try:
-        import_module("polars")
-    except ModuleNotFoundError as exc:
-        if exc.name != "polars":
-            raise
-        raise ImportError("This operation requires Polars. Install it with `pip install 'polars>=1.33'`.") from exc
-
-
-class RelativeDrop(BaseModel):
-    """Compare a nonnegative measure with its previous observation in each group.
-
-    Supply one row per group and ordering key, including history for the first comparison.
-    With latest_only, score only the last period in the table. A missing baseline passes.
-    """
-
-    column: str
-    group_by: str | list[str]
-    order_by: str
-    max_drop: float = Field(default=0.5, ge=0, le=1)
-    latest_only: bool = False
-
-    @model_validator(mode="after")
-    def _check_dependencies(self) -> Self:
-        _require_polars()
-        return self
-
-    @classmethod
-    def pre(cls, **kwargs: Any) -> Callable[[pl.DataFrame], pl.DataFrame]:
-        """Return a named preprocessing method for Pointblank's report renderer."""
-        return cls(**kwargs).__call__
-
-    def __call__(self, data: pl.DataFrame) -> pl.DataFrame:
-        import polars as pl
-
-        current = pl.col(self.column)
-        previous = current.shift(1).over(self.group_by, order_by=self.order_by)
-        frame = data.with_columns(previous.alias("ccflow_previous"))
-        if self.latest_only:
-            frame = frame.filter(pl.col(self.order_by) == pl.col(self.order_by).max())
-        baseline = pl.col("ccflow_previous")
-        minimum = baseline - baseline * self.max_drop
-        passed = baseline.is_null() | (current >= minimum)
-        return frame.with_columns(minimum.alias("ccflow_minimum"), passed.alias("ccflow_passed"))
-
+__all__ = ("PublishValidationFailure",)
 
 _SEVERITY = {"warning": 1, "error": 2, "critical": 3}
 
@@ -88,7 +35,12 @@ class PublishValidationFailure(BaseModel):
                 raise
             raise ImportError("Validation alerts require Pointblank. Install it with `pip install 'pointblank>=1.4'`.") from exc
         if self.extract_columns:
-            _require_polars()
+            try:
+                import_module("polars")
+            except ModuleNotFoundError as exc:
+                if exc.name != "polars":
+                    raise
+                raise ImportError("Row samples require Polars. Install it with `pip install 'polars>=1.33'`.") from exc
         return self
 
     def __call__(self) -> None:
