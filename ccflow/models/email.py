@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from jinja2 import StrictUndefined, Template
-from pydantic import AfterValidator, BeforeValidator, Field, PlainSerializer, SecretStr, field_validator, model_validator
+from pydantic import AfterValidator, BeforeValidator, Field, SecretStr, field_serializer, field_validator, model_validator
 from typing_extensions import Self, TypedDict
 
 from ..base import BaseModel
@@ -37,7 +37,6 @@ Address = Annotated[
     str | Annotated[tuple[str | None, str], Field(strict=True)],
     BeforeValidator(_parse_address),
     AfterValidator(_normalize_address),
-    PlainSerializer(_serialize_address, when_used="json"),
 ]
 Recipients = list[Address] | Address
 
@@ -56,6 +55,12 @@ class Message(BaseModel):
     cc: Recipients | None = None
     bcc: Recipients | None = None
     headers: dict[str, str] = Field(default_factory=dict)
+
+    @field_serializer("from_", "to_", "cc", "bcc", when_used="json-unless-none")
+    def _serialize_addresses(self, value: Recipients) -> str | NamedAddress | list[str | NamedAddress]:
+        if isinstance(value, list):
+            return [_serialize_address(address) for address in value]
+        return _serialize_address(value)
 
     @field_validator("headers")
     @classmethod

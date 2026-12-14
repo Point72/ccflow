@@ -38,6 +38,7 @@ class EmailPublisher(BasePublisher):
     """Render one email from a mapping or model. The rendered publisher name supplies an absent subject.
 
     An optional file publisher can return a file, a directory to zip, a mapping of outputs or None.
+    An unnamed file publisher uses "attachment" as its base name, independent of the email subject.
     Use get_name() to write into the temporary directory for this call. Absolute names use their basename.
     """
 
@@ -49,7 +50,7 @@ class EmailPublisher(BasePublisher):
         if self.file_publisher is None:
             return []
         publisher = self.file_publisher.model_copy(deep=True)
-        publisher.name = publisher.name or self.name or JinjaTemplate("attachment")
+        publisher.name = publisher.name or JinjaTemplate("attachment")
         publisher.name_params = {**self.name_params, **publisher.name_params}
         try:
             publisher.data = values

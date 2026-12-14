@@ -124,7 +124,6 @@ def test_generated_attachments(transport, tmp_path):
     existing.write_text("original")
     summary = GenericFilePublisher(name=str(tmp_path / "{{ label }}"), name_params={"label": "summary"}, suffix=".txt", data="seed")
     files = CompositePublisher(
-        name="report",
         field_publishers={"summary": summary, "details": DirectoryPublisher(), "skip": NullPublisher()},
         root_publisher=JSONPublisher(),
     )
@@ -133,19 +132,20 @@ def test_generated_attachments(transport, tmp_path):
         message=Message(from_="reports@example.org", to_="team@example.org", content="{{ summary }}"),
         attachments=[Attachment(filename="fixed.txt", data=b"fixed")],
     )
-    publisher = EmailPublisher(email=email, file_publisher=files)
+    publisher = EmailPublisher(name="Daily report 12/14/2026", email=email, file_publisher=files)
     for label in ("first", "second"):
         publisher.data = {"summary": label, "details": "details", "skip": 0, "count": 3}
         publisher()
         mime = BytesParser(policy=policy.default).parsebytes(transport.return_value.sendmail.call_args.kwargs["msg"])
+        assert mime["Subject"] == "Daily report 12/14/2026"
         attachments = dict(_attachments(mime))
         with ZipFile(BytesIO(attachments.pop("details.zip"))) as archive:
             assert archive.read("detail.txt") == b"details"
-        assert attachments == {"fixed.txt": b"fixed", "summary.txt": label.encode(), "report.json": b'{"count":3}'}
+        assert attachments == {"fixed.txt": b"fixed", "summary.txt": label.encode(), "attachment.json": b'{"count":3}'}
         assert not outputs[-1].exists()
     assert outputs[0] != outputs[1]
     assert existing.read_text() == "original"
-    assert files.data is None and files.name == "report"
+    assert files.data is None and files.name is None
     assert summary.data == "seed" and summary.name == str(tmp_path / "{{ label }}")
     assert len(email.attachments) == 1
 
