@@ -1,0 +1,51 @@
+defaults:
+  - _self_
+
+vars:
+  max_drop: 0.5
+
+tbl_name: Daily order ingestion
+tbl:
+  _target_: polars.DataFrame
+  data:
+    region: [North America, Europe, Asia Pacific, North America, Europe, Asia Pacific]
+    date: ['2026-12-13', '2026-12-13', '2026-12-13', '2026-12-14', '2026-12-14', '2026-12-14']
+    orders: [12400, 8200, 5600, 12150, 820, 5900]
+
+thresholds:
+  warning: 1
+
+steps:
+  - col_vals_expr:
+      brief: Compare each region's latest order count with its previous one
+      pre: |
+        lambda df: (
+            df.with_columns(previous_orders=pl.col("orders").shift(1).over("region", order_by="date"))
+            .filter(pl.col("date") == pl.col("date").max())
+            .with_columns(minimum_orders=pl.col("previous_orders") - pl.col("previous_orders") * ${vars.max_drop})
+        )
+      expr: pl.col("previous_orders").is_null() | (pl.col("orders") >= pl.col("minimum_orders"))
+
+final_actions:
+  - _target_: ccflow.pointblank.PublishValidationFailure
+    min_severity: warning
+    extract_columns: [region, date, orders, previous_orders, minimum_orders]
+    publisher:
+      _target_: ccflow.publishers.EmailPublisher
+      email:
+        smtp:
+          host: 127.0.0.1
+          port: 8025
+        message:
+          from_: reports@example.org
+          to_: operations@example.org
+          subject: "[{{ highest_severity | upper }}] {{ tbl_name }}"
+          content: |
+            <h2>{{ tbl_name }}</h2>
+            <p>{{ n_failing_steps }} of {{ n_steps }} checks failed.</p>
+            {% for row in failures %}
+            <p>{{ row.region }} ({{ row.date }}): orders dropped by
+            {{ '{:.0%}'.format(1 - row.orders / row.previous_orders) }}.
+            Expected at least {{ '{:,.0f}'.format(row.minimum_orders) }} orders;
+            received {{ '{:,}'.format(row.orders) }}.</p>
+            {% endfor %}
