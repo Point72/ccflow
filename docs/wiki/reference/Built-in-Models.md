@@ -37,6 +37,7 @@ Publishers (`ccflow.publishers`) are models that write or send data. A common in
 | `PydanticJSONPublisher`      | `ccflow.publishers` | Publish a pydantic model to a JSON file.                                                   |
 | `YAMLPublisher`              | `ccflow.publishers` | Publish to a file in YAML format.                                                          |
 | `CompositePublisher`         | `ccflow.publishers` | Decompose a model or dict into pieces and publish each separately.                         |
+| `EmailPublisher`             | `ccflow.publishers` | Send templated HTML email over SMTP with optional fixed or generated attachments.          |
 | `PrintPublisher`             | `ccflow.publishers` | Print data using standard `print`.                                                         |
 | `LogPublisher`               | `ccflow.publishers` | Print data using standard logging.                                                         |
 | `PrintJSONPublisher`         | `ccflow.publishers` | Print data in JSON format.                                                                 |
@@ -45,7 +46,6 @@ Publishers (`ccflow.publishers`) are models that write or send data. A common in
 | `ArrowDatasetPublisher`      | *Coming Soon!*      |                                                                                            |
 | `PandasParquetPublisher`     | *Coming Soon!*      |                                                                                            |
 | `PandasDeltaPublisher`       | *Coming Soon!*      |                                                                                            |
-| `EmailPublisher`             | *Coming Soon!*      |                                                                                            |
 | `MatplotlibFilePublisher`    | *Coming Soon!*      |                                                                                            |
 | `PlotlyFilePublisher`        | *Coming Soon!*      |                                                                                            |
 | `XArrayPublisher`            | *Coming Soon!*      |                                                                                            |
