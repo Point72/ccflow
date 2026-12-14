@@ -81,11 +81,6 @@ full = [
 otel = [
     "opentelemetry-api",
 ]
-pointblank = [
-    "lerna>2.1.0",
-    "pointblank[hydra,pl]>=1.4.0",
-    "pydantic>=2.13,<3",
-]
 develop = [
     "benched",
     "build",

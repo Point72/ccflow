@@ -5,8 +5,12 @@ import pytest
 
 from ccflow.publishers import LogPublisher
 
-pb = pytest.importorskip("pointblank", minversion="1.4.0")
-pl = pytest.importorskip("polars")
+pl = pytest.importorskip("polars", minversion="1.33.0")
+
+
+@pytest.fixture
+def pb():
+    return pytest.importorskip("pointblank", minversion="1.4.0")
 
 
 def test_relative_drop():
@@ -23,7 +27,7 @@ def test_relative_drop():
 
 
 @pytest.mark.parametrize("thresholds,expected", [({}, 0), ({"warning": 1}, 0), ({"error": 1}, 1), ({"critical": 1}, 1)])
-def test_publish_once_per_run(thresholds, expected, caplog):
+def test_publish_once_per_run(thresholds, expected, caplog, pb):
     from ccflow.pointblank import PublishValidationFailure
 
     publisher = LogPublisher(level="warning", logger_name="validation")
@@ -37,7 +41,7 @@ def test_publish_once_per_run(thresholds, expected, caplog):
     assert publisher.data is None
 
 
-def test_alert_sample_is_bounded_and_selective(caplog):
+def test_alert_sample_is_bounded_and_selective(caplog, pb):
     from ccflow.pointblank import PublishValidationFailure
 
     publisher = LogPublisher(level="warning", logger_name="sample")
@@ -50,16 +54,19 @@ def test_alert_sample_is_bounded_and_selective(caplog):
         action()
 
 
+@pytest.mark.usefixtures("pb")
 def test_orders_email():
-    pytest.importorskip("emails")
-    from pointblank.integrations.ccflow import ValidationModel
+    pytest.importorskip("emails", minversion="1.1.3")
+    pytest.importorskip("hydra")
+    pytest.importorskip("lerna")
+    integration = pytest.importorskip("pointblank.integrations.ccflow")
 
     from ccflow import NullContext
     from ccflow.examples import pointblank as example
 
     config = Path(example.__file__).with_name("orders.yaml")
     with patch("emails.Message") as message:
-        result = ValidationModel(config=config, allow_python=True)(NullContext())
+        result = integration.ValidationModel(config=config, allow_python=True)(NullContext())
         assert not result.all_passed
         assert result.model_dump(mode="json")["validation"][0]["n_failed"] == 1
         assert result.validation.get_data_extracts()[1]["region"].to_list() == ["Europe"]
@@ -68,6 +75,6 @@ def test_orders_email():
         html = message.call_args.kwargs["html"]
         assert all(value in html for value in ("Europe", "90%", "4,100", "820"))
         assert "North America" not in html
-        healthy = ValidationModel(config=config, allow_python=True, overrides=["vars.max_drop=0.95"])(NullContext())
+        healthy = integration.ValidationModel(config=config, allow_python=True, overrides=["vars.max_drop=0.95"])(NullContext())
         assert healthy.all_passed
         message.return_value.send.assert_called_once()
