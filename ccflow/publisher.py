@@ -1,4 +1,6 @@
 import abc
+from contextvars import ContextVar
+from pathlib import Path
 from typing import Any, TypeVar
 
 from pydantic import ConfigDict, Field
@@ -8,6 +10,8 @@ from .base import BaseModel
 from .exttypes import JinjaTemplate
 
 __all__ = ("BasePublisher", "NullPublisher", "PublisherType")
+
+_PUBLISH_DIRECTORY: ContextVar[Path | None] = ContextVar("ccflow_publish_directory", default=None)
 
 
 class BasePublisher(BaseModel, abc.ABC):
@@ -31,7 +35,14 @@ class BasePublisher(BaseModel, abc.ABC):
         """Get the name with the template parameters filled in."""
         if not self.name:
             raise ValueError("Name must be set")
-        return self.name.template.render(**self.name_params)
+        name = self.name.template.render(**self.name_params)
+        directory = _PUBLISH_DIRECTORY.get()
+        if directory is None:
+            return name
+        path = Path(name)
+        if not path.name or ".." in path.parts:
+            raise ValueError(f"Invalid publisher output name: {name!r}")
+        return str(directory / (path.name if path.is_absolute() else path))
 
     @abc.abstractmethod
     def __call__(self) -> Any:
