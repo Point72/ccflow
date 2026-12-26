@@ -16,3 +16,7 @@ These guides are recipes for getting a specific job done. They assume you alread
 - [Run Workflows from the CLI](Run-Workflows-from-the-CLI) — run configured callables, apply overrides, and inspect the composed configuration.
 - [Cache Results](Cache-Results) — avoid redundant work with in-memory caching and graph evaluation, and write your own evaluator.
 - [Retry on Failure](Retry-on-Failure) — make flaky steps resilient with retry evaluators and `RetryModel`.
+
+**Data validation**
+
+- [Validate Data with Pointblank](Pointblank) — run example checks on a model's output for a given date and send one alert per run.
