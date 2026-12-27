@@ -11,6 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 from .exttypes import PyObjectPath
 from .exttypes.frequency import Frequency, _coerce, _looks_like_offset
 
+_DateAdapter = TypeAdapter(date)
 _DatetimeAdapter = TypeAdapter(datetime)
 # Months in each month-based unit, for shifting a date.
 _MONTHS = {"mo": 1, "q": 3, "y": 12}
@@ -49,11 +50,19 @@ def _shift(d: date, freq: Frequency) -> datetime:
         raise ValueError(f"frequency offset is out of range: {freq}") from None
 
 
+def _is_number(v: Any) -> bool:
+    try:
+        float(v)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return True
+
+
 def normalize_date(v: Any) -> Any:
     """Convert a relative date such as ``-1d`` or ``1mo`` to a date counted from today, and convert anything datetime-like to a date.
 
     Relative dates use the calendar units of ``CalendarFrequency`` (``d``, ``w``, ``mo``, ``q``, ``y``), with any sign. A string that looks like a
-    frequency but is invalid, or uses a sub-day unit, raises.
+    frequency but is invalid, or uses a sub-day unit, raises. A number is a timestamp and converts only if it is an exact date.
     """
     if isinstance(v, str) and _looks_like_offset(v):
         # A frequency-like string (-1d, -1M, 1NS, 1h30min, P1D) is parsed as a frequency and raises if invalid; other strings go to the date parser.
@@ -63,8 +72,10 @@ def normalize_date(v: Any) -> Any:
         return _shift(_local_today(), freq).date()
     # Convert from anything that can be converted to a datetime to a date via datetime
     # This is not normally allowed by pydantic.
+    # Numbers keep pydantic's rule for dates: as a datetime, 20240115 would be 1970-08-23 06:15:15 and lose the time that shows it is not a date.
+    adapter = _DateAdapter if _is_number(v) else _DatetimeAdapter
     try:
-        v = _DatetimeAdapter.validate_python(v)
+        v = adapter.validate_python(v)
         if isinstance(v, datetime):
             return v.date()
     except ValidationError:

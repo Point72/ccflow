@@ -98,6 +98,14 @@ class TestContexts(TestCase):
         self.assertEqual(TypeAdapter(DateContext).validate_python(dt), DateContext(date=dt.date()))
         self.assertEqual(TypeAdapter(DateContext).validate_python(dt.isoformat()), DateContext(date=dt.date()))
 
+    def test_date_rejects_compact_dates(self):
+        # Read as seconds since the epoch, 20240115 is 1970-08-23 06:15:15, so it must raise rather than become 1970-08-23.
+        for v in ("20240115", 20240115):
+            self.assertRaises(ValidationError, DateContext, date=v)
+            self.assertRaises(ValidationError, DateContext.model_validate, [v])
+            self.assertRaises(ValidationError, DateRangeContext, start_date=v, end_date=date(2024, 1, 31))
+            self.assertRaises(ValidationError, DateRangeContext, start_date=date(2024, 1, 1), end_date=v)
+
     def test_datetime_validation(self):
         dt = datetime(2022, 1, 1, 12, 0, tzinfo=timezone.utc)
         c = DatetimeContext(dt=dt)
