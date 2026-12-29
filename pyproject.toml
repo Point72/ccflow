@@ -112,6 +112,7 @@ develop = [
     "panel",
     "panel_material_ui",
     "plotly",
+    "pointblank[hydra,pl]>=1.4.0",
     "polars",
     "ray",
     "scipy",

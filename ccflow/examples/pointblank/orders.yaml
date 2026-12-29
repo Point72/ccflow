@@ -1,0 +1,58 @@
+# Pointblank reads this Hydra validation, not the ccflow registry.
+# OrderValidation supplies the table from DailyOrders via set_tbl.
+defaults:
+  - _self_
+
+tbl: null
+tbl_name: Daily order ingestion
+
+thresholds:
+  warning: 1
+
+steps:
+  - col_vals_not_null:
+      brief: Every row has a region, date and order count
+      columns: [region, date, orders]
+  - rows_distinct:
+      columns_subset: [region, date]
+  - col_vals_expr:
+      brief: Order counts are positive
+      expr: pl.col("orders") > 0
+  - col_vals_expr:
+      brief: Compare each region's order count with its previous one
+      expr: pl.col("previous_orders").is_null() | (pl.col("orders") >= pl.col("minimum_orders"))
+
+final_actions:
+  - _target_: ccflow.examples.pointblank.models.PublishValidationFailure
+    min_severity: warning
+    extract_columns: [region, date, orders, previous_orders, minimum_orders]
+    publisher:
+      _target_: ccflow.publishers.EmailPublisher
+      email:
+        smtp:
+          host: 127.0.0.1
+          port: 8025
+        message:
+          from_: reports@example.org
+          to_: operations@example.org
+          subject: "[{{ highest_severity | upper }}] {{ tbl_name }}"
+          content: |
+            <h2>{{ tbl_name }}</h2>
+            <p>{{ n_failing_steps }} of {{ n_steps }} checks failed.</p>
+            {% if unevaluated %}
+            <p>Pointblank could not run checks {{ unevaluated | join(', ') }}.</p>
+            {% endif %}
+            {% for row in failures | default([]) %}
+            <p>{{ row.region | default('Unknown region', true) }} ({{ row.date | default('unknown date', true) }}):
+            {% if row.orders is not defined %}
+            check the region and date key.
+            {% elif row.orders is none %}
+            missing order count.
+            {% elif row.previous_orders | default(0) and row.minimum_orders is defined and row.orders < row.minimum_orders %}
+            orders dropped by {{ '{:.0%}'.format(1 - row.orders / row.previous_orders) }}.
+            Expected at least {{ '{:,}'.format(row.minimum_orders) }} orders; received {{ row.orders }}.
+            {% else %}
+            received {{ row.orders }}.
+            {% endif %}
+            </p>
+            {% endfor %}

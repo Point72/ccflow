@@ -1,0 +1,13 @@
+# ccflow registry configuration. Pointblank reads the validation in orders.yaml.
+context:
+  _target_: ccflow.DateContext
+  date: '2026-12-14'
+
+orders:
+  _target_: ccflow.examples.pointblank.models.DailyOrders
+  max_drop: 0.5
+
+orders_validation:
+  _target_: ccflow.examples.pointblank.models.OrderValidation
+  source: orders
+  validation: orders
