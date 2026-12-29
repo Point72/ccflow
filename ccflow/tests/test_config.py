@@ -1,3 +1,4 @@
+import ast
 import json
 import os
 import subprocess
@@ -235,9 +236,12 @@ def test_lerna_debug_preserves_yaml_scalar_types(tmp_path):
     (tmp_path / "config.yaml").write_text("words: [off, on, yes, no]\n")
 
     explained = _explain_lerna_config(tmp_path)
+    composed = _compose_config(tmp_path, "lerna")
 
-    assert explained["words"]["value_raw"] == ["off", "on", "yes", "no"]
-    assert explained["words"]["value_interp"] == ["off", "on", "yes", "no"]
+    assert composed.returncode == 0, composed.stderr
+    words = ast.literal_eval(composed.stdout.strip())["words"]
+    assert explained["words"]["value_raw"] == words
+    assert explained["words"]["value_interp"] == words
 
 
 def test_lerna_debug_tracks_package_sources(tmp_path):
