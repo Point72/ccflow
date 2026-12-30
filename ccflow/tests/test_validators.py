@@ -40,6 +40,13 @@ class TestValidators(TestCase):
         self.assertEqual(normalize_date("15Mar"), "15Mar")
         self.assertEqual(normalize_date("2022-01-01"), date(2022, 1, 1))
 
+    def test_normalize_date_numbers(self):
+        # Numbers are timestamps to pydantic. Only those that are exact dates convert; the rest are left for the date field to reject.
+        for exact in (1705276800, 1705276800.0, 1705276800000, "1705276800"):
+            self.assertEqual(normalize_date(exact), date(2024, 1, 15))
+        for inexact in (20240115, "20240115", 2024, "2024", 1705276801, "1705276800.5", 10**400):
+            self.assertEqual(normalize_date(inexact), inexact)
+
     def test_normalize_datetime(self):
         today = datetime.today()  # noqa: DTZ002
         now = datetime.now()
